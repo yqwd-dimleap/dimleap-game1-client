@@ -13,6 +13,7 @@
     "map_bundle": { "delivery": "remote", "priority": 4, "dependencies": [] },
     "combat_shared": { "delivery": "remote", "priority": 4, "dependencies": ["ui_bundle"] },
     "combat_heroes": { "delivery": "remote", "priority": 4, "dependencies": ["ui_bundle"] },
-    "season_content": { "delivery": "remote", "priority": 4, "dependencies": ["ui_bundle"] }
+    "season_content": { "delivery": "remote", "priority": 4, "dependencies": ["ui_bundle"] },
+    "audio_bundle": { "delivery": "remote", "priority": 4, "dependencies": [] }
   }
 }

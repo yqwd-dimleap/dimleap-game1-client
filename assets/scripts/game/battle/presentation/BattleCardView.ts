@@ -2,12 +2,18 @@ import { _decorator, Component, Button, Label, Sprite, SpriteFrame, isValid } fr
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
 import { HeroId } from '../../../model/battle/types';
 import { heroCardTier, heroStats } from '../../../model/hero/HeroProgress';
+import { AudioService } from '../../../audio/AudioService';
 export type BattleCardFrames = Partial<Record<1 | 2 | 3, SpriteFrame>>;
 @_decorator.ccclass('BattleCardView')
 export class BattleCardView extends Component {
     private ui?: ViewNodes;
     private choose?: () => void;
-    initialize(choose: () => void): void { this.dispose(); this.choose = choose; this.node.on(Button.EventType.CLICK, choose); }
+    initialize(choose: () => void): void {
+        this.dispose();
+        const click = (): void => { AudioService.playButton(.65); choose(); };
+        this.choose = click;
+        this.node.on(Button.EventType.CLICK, click);
+    }
     render(id: HeroId, level: number, icon: SpriteFrame | null, enabled: boolean, frames: BattleCardFrames): void {
         const ui = this.ui ?? (this.ui = new ViewNodes(this.node)), hero = heroStats(id, level);
         const frame = frames[heroCardTier(id)];

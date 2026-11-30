@@ -4,6 +4,7 @@ import type { SeasonRankEntry, SeasonState } from '../../model/season/SeasonStat
 import { RankLevelView } from './RankLevelView';
 import type { RankLevelAssets } from './RankLevelView';
 import { rankAvatarId } from './RankItemView';
+import { AudioService } from '../../audio/AudioService';
 
 /** Authored season surface over the controller-owned virtual ranking list. */
 export class SeasonView {
@@ -58,8 +59,8 @@ export class SeasonView {
         if (!button) throw new Error('SeasonView requires btn_season');
         if (this.seasonButton && this.seasonClick) this.seasonButton.node.off(Button.EventType.CLICK, this.seasonClick);
         this.seasonButton = button;
-        this.seasonClick = open;
-        button.node.on(Button.EventType.CLICK, open);
+        this.seasonClick = () => { AudioService.playButton(); open(); };
+        button.node.on(Button.EventType.CLICK, this.seasonClick);
     }
     status(message: string): void {
         if (!message) return;

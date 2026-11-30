@@ -1,0 +1,288 @@
+import { AudioClip, AudioSource, director, Node } from 'cc';
+import { DEBUG } from 'cc/env';
+import { BUNDLES } from '../core/Bundles';
+import type { Res } from '../core/Res';
+import type { AudioSettings } from '../core/Save';
+import type { HeroId } from '../model/battle/types';
+import { AUDIO_CLIPS, AUDIO_CUES, AudioClipName, AudioCue, MusicName } from './AudioCatalog';
+
+const MUSIC_VOLUME = .28;
+const SFX_VOLUME = .78;
+
+const HERO_ATTACK_CUES: Record<HeroId, AudioCue> = {
+    swordsman: 'attackLight',
+    archer: 'attackArcher',
+    cavalry: 'attackDagger',
+    shield: 'attackDagger',
+    gongnuche: 'attackArcher',
+    huopaoche: 'attackShoot',
+    guanyu: 'attackHeavy',
+    zhangfei: 'attackHeavy',
+    liubei: 'attackLight',
+    lvbu: 'attackHeavy',
+    huangzhong: 'attackArcher',
+    zhugeliang: 'attackWhoosh',
+    simayi: 'attackWhoosh',
+    caocao: 'attackHeavy',
+    sunquan: 'attackArcher',
+    zhaoyun: 'attackHeavy',
+    zhouyu: 'attackWhoosh',
+    xiaoqiao: 'attackWhoosh',
+    dianwei: 'attackHeavy',
+};
+
+const ESSENTIAL_CLIPS: readonly string[] = [
+    AUDIO_CLIPS.musicMenu, AUDIO_CLIPS.button,
+    AUDIO_CLIPS.cardUncover, AUDIO_CLIPS.popupShow,
+    AUDIO_CLIPS.matchmakingStart, AUDIO_CLIPS.matchmakingRoll, AUDIO_CLIPS.playerFound,
+    AUDIO_CLIPS.turnStart, AUDIO_CLIPS.roundStart, AUDIO_CLIPS.battleStart,
+    AUDIO_CLIPS.roundWon, AUDIO_CLIPS.roundLost, AUDIO_CLIPS.playerWon, AUDIO_CLIPS.playerLost,
+    AUDIO_CLIPS.tokenSpawn, AUDIO_CLIPS.tokenSpawnUnits, AUDIO_CLIPS.slingRelease,
+    ...AUDIO_CUES.attackLight, ...AUDIO_CUES.attackHeavy, ...AUDIO_CUES.attackArcher,
+    ...AUDIO_CUES.attackWhoosh, ...AUDIO_CUES.impact,
+];
+
+function pick<T>(values: readonly T[]): T {
+    return values[Math.floor(Math.random() * values.length)];
+}
+
+function now(): number {
+    return globalThis.performance?.now?.() ?? Date.now();
+}
+
+/**
+ * App-lifetime music and one-shot sound effects. Audio data stays in the
+ * application resource scope; scene transitions only replace visual nodes.
+ */
+export class AudioService {
+    private static readonly singleton = new AudioService();
+    private res?: Res;
+    private musicEnabled = true;
+    private effectsEnabled = true;
+    private root?: Node;
+    private music?: AudioSource;
+    private sfx?: AudioSource;
+    private clips = new Map<string, Promise<AudioClip>>();
+    private lastPlayed = new Map<string, number>();
+    private lastCue?: string;
+    private lastClipPlayed?: string;
+    private recentCues: Array<{ cue: string; clip: string; at: number }> = [];
+    private requestedMusic?: MusicName;
+    private musicRequest = 0;
+    private preloadStarted = false;
+
+    static configure(res: Res, settings: Readonly<AudioSettings>): void {
+        AudioService.singleton.configure(res, settings);
+    }
+
+    static setMusicEnabled(enabled: boolean): void {
+        AudioService.singleton.setMusicEnabled(enabled);
+    }
+
+    static setEffectsEnabled(enabled: boolean): void {
+        AudioService.singleton.setEffectsEnabled(enabled);
+    }
+
+    static play(cue: AudioCue, volume = 1, minimumGapMs = 55): void {
+        AudioService.singleton.play(cue, volume, minimumGapMs);
+    }
+
+    static playButton(volume = .72): void {
+        AudioService.play('button', volume, 80);
+    }
+
+    static stopEffects(): void {
+        AudioService.singleton.sfx?.stop();
+        AudioService.singleton.syncDebugState();
+    }
+
+    static playHeroAttack(hero: HeroId): void {
+        AudioService.singleton.playHeroAttack(hero);
+    }
+
+    static playImpact(hero: HeroId, splash = 0): void {
+        AudioService.singleton.playImpact(hero, splash);
+    }
+
+    static playMusic(name: MusicName): void {
+        AudioService.singleton.playMusic(name);
+    }
+
+    static stopMusic(): void {
+        AudioService.singleton.stopMusic();
+    }
+
+    private configure(res: Res, settings: Readonly<AudioSettings>): void {
+        this.res = res;
+        this.musicEnabled = settings.music;
+        this.effectsEnabled = settings.effects;
+        if (!this.musicEnabled) this.suspendMusic();
+        if (!this.effectsEnabled) this.sfx?.stop();
+        this.startPreload();
+        this.syncDebugState();
+    }
+
+    private setMusicEnabled(enabled: boolean): void {
+        if (this.musicEnabled === enabled) return;
+        this.musicEnabled = enabled;
+        if (!enabled) this.suspendMusic();
+        else if (this.requestedMusic) this.playMusic(this.requestedMusic);
+        this.syncDebugState();
+    }
+
+    private setEffectsEnabled(enabled: boolean): void {
+        if (this.effectsEnabled === enabled) return;
+        this.effectsEnabled = enabled;
+        if (!enabled) this.sfx?.stop();
+        this.syncDebugState();
+    }
+
+    private play(cue: AudioCue, volume: number, minimumGapMs: number): void {
+        if (!this.canPlayEffects()) return;
+        const key = `cue:${cue}`, stamp = now();
+        if (stamp - (this.lastPlayed.get(key) ?? -Infinity) < minimumGapMs) return;
+        this.lastPlayed.set(key, stamp);
+        const clip = pick(AUDIO_CUES[cue]);
+        this.lastCue = cue;
+        this.lastClipPlayed = clip;
+        if (DEBUG) {
+            this.recentCues.push({ cue, clip, at: stamp });
+            if (this.recentCues.length > 24) this.recentCues.shift();
+        }
+        this.syncDebugState();
+        this.playClip(clip as AudioClipName, volume);
+    }
+
+    private playHeroAttack(hero: HeroId): void {
+        if (!this.canPlayEffects()) return;
+        const stamp = now(), key = 'combat:attack';
+        if (stamp - (this.lastPlayed.get(key) ?? -Infinity) < 70) return;
+        this.lastPlayed.set(key, stamp);
+        this.playClip(pick(AUDIO_CUES[HERO_ATTACK_CUES[hero]]) as AudioClipName, .7);
+    }
+
+    private playImpact(hero: HeroId, splash: number): void {
+        if (!this.canPlayEffects()) return;
+        const stamp = now(), key = 'combat:impact';
+        if (stamp - (this.lastPlayed.get(key) ?? -Infinity) < 55) return;
+        this.lastPlayed.set(key, stamp);
+        const explosive = splash > 0 || hero === 'huopaoche' || hero === 'zhugeliang' || hero === 'simayi';
+        this.playClip(pick(AUDIO_CUES[explosive ? 'explode' : 'impact']) as AudioClipName, explosive ? .72 : .58);
+    }
+
+    private playMusic(name: MusicName): void {
+        this.requestedMusic = name;
+        if (!this.canPlayMusic()) return;
+        const request = ++this.musicRequest;
+        if (this.music?.clip?.name === name && this.music.playing) return;
+        void this.loadClip(name).then(clip => {
+            if (request !== this.musicRequest || !this.canPlayMusic()) return;
+            const source = this.ensureSources().music;
+            if (source.clip !== clip) source.clip = clip;
+            source.loop = true;
+            source.volume = MUSIC_VOLUME;
+            if (!source.playing) source.play();
+            this.syncDebugState();
+        }).catch(error => console.warn(`[Audio] music load failed: ${name}`, error));
+    }
+
+    private stopMusic(): void {
+        this.requestedMusic = undefined;
+        this.musicRequest++;
+        this.music?.stop();
+        if (this.music) this.music.clip = null;
+        this.syncDebugState();
+    }
+
+    private playClip(name: AudioClipName, volume: number): void {
+        if (!this.canPlayEffects()) return;
+        void this.loadClip(name).then(clip => {
+            if (!this.canPlayEffects()) return;
+            this.ensureSources().sfx.playOneShot(clip, Math.max(0, Math.min(1, volume * SFX_VOLUME)));
+        }).catch(error => console.warn(`[Audio] clip load failed: ${name}`, error));
+    }
+
+    private loadClip(name: string): Promise<AudioClip> {
+        const res = this.res;
+        if (!res) return Promise.reject(new Error('AudioService is not configured'));
+        const cached = this.clips.get(name);
+        if (cached) return cached;
+        const task = res.load(BUNDLES.audio, name, AudioClip, undefined, 'normal');
+        this.clips.set(name, task);
+        void task.then(() => this.syncDebugState(), () => {});
+        task.catch(() => { if (this.clips.get(name) === task) this.clips.delete(name); });
+        return task;
+    }
+
+    private startPreload(): void {
+        if (this.preloadStarted || !this.res) return;
+        this.preloadStarted = true;
+        void (async () => {
+            try {
+                await this.res!.bundle(BUNDLES.audio);
+                const names = Array.from(new Set(ESSENTIAL_CLIPS));
+                await Promise.all(names.map(name => this.loadClip(name).catch(error => {
+                    console.warn(`[Audio] essential clip failed: ${name}`, error);
+                })));
+            } catch (error) {
+                console.warn('[Audio] audio bundle preload failed; will retry on first cue', error);
+                this.preloadStarted = false;
+            }
+        })();
+    }
+
+    private canPlayMusic(): boolean {
+        return this.musicEnabled && !!this.res;
+    }
+
+    private canPlayEffects(): boolean {
+        return this.effectsEnabled && !!this.res;
+    }
+
+    private ensureSources(): { music: AudioSource; sfx: AudioSource } {
+        if (this.music && this.sfx) return { music: this.music, sfx: this.sfx };
+        let root = this.root;
+        if (!root?.isValid) {
+            const scene = director.getScene();
+            if (!scene) throw new Error('AudioService requires an active scene');
+            root = scene.getChildByName('PersistentAudio') ?? new Node('PersistentAudio');
+            if (!root.parent) {
+                scene.addChild(root);
+                director.addPersistRootNode(root);
+            }
+            this.root = root;
+        }
+        this.music = root.getComponent(AudioSource) ?? root.addComponent(AudioSource);
+        this.music.playOnAwake = false;
+        this.music.loop = true;
+        this.music.volume = MUSIC_VOLUME;
+        this.sfx = root.getComponents(AudioSource)[1] ?? root.addComponent(AudioSource);
+        this.sfx.playOnAwake = false;
+        this.sfx.loop = false;
+        this.sfx.volume = SFX_VOLUME;
+        return { music: this.music, sfx: this.sfx };
+    }
+
+    private suspendMusic(): void {
+        this.musicRequest++;
+        this.music?.stop();
+        this.syncDebugState();
+    }
+
+    private syncDebugState(): void {
+        if (!DEBUG || typeof document === 'undefined') return;
+        document.documentElement.dataset.runeAudio = JSON.stringify({
+            musicEnabled: this.musicEnabled,
+            effectsEnabled: this.effectsEnabled,
+            loaded: this.clips.size,
+            lastCue: this.lastCue ?? null,
+            lastClip: this.lastClipPlayed ?? null,
+            recentCues: this.recentCues,
+            music: this.music ? {
+                name: this.music.clip?.name ?? null,
+                playing: this.music.playing,
+            } : null,
+        });
+    }
+}
+

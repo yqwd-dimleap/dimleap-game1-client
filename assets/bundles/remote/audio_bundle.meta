@@ -1,0 +1,14 @@
+{
+  "ver": "1.2.0",
+  "importer": "directory",
+  "imported": true,
+  "uuid": "b5d3aa56-25aa-4b8b-9546-ba6a7e258363",
+  "files": [],
+  "subMetas": {},
+  "userData": {
+    "isBundle": true,
+    "bundleName": "audio_bundle",
+    "priority": 4,
+    "bundleConfigID": "remote-content"
+  }
+}

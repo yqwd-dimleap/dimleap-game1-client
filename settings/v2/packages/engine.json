@@ -119,7 +119,7 @@
             "_value": true
           },
           "audio": {
-            "_value": false
+            "_value": true
           },
           "video": {
             "_value": true
@@ -198,6 +198,7 @@
           "2d",
           "affine-transform",
           "animation",
+          "audio",
           "base",
           "custom-pipeline",
           "dragon-bones",
@@ -337,7 +338,7 @@
             "_value": false
           },
           "audio": {
-            "_value": false
+            "_value": true
           },
           "video": {
             "_value": false
@@ -416,6 +417,7 @@
           "2d",
           "affine-transform",
           "animation",
+          "audio",
           "base",
           "custom-pipeline",
           "gfx-webgl",

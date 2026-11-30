@@ -3,12 +3,16 @@ import type { MeritReward } from '../../model/config/GameTables';
 import { RewardDetailView } from './RewardDetailView';
 import { ResourceScope } from '../../core/ResourceScope';
 import { BUNDLES } from '../../core/Bundles';
+import { AudioService } from '../../audio/AudioService';
 
 @_decorator.ccclass('GetRewardView')
 export class GetRewardView extends Component {
     async initialize(reward: MeritReward, resources: ResourceScope, detailPrefab: Prefab, goldPrefab: Prefab, heroPrefab: Prefab, close: () => void): Promise<void> {
         const back = this.node.getChildByName('btn_back')?.getComponent(Button);
-        back?.node.once(Button.EventType.CLICK, close);
+        back?.node.once(Button.EventType.CLICK, () => {
+            AudioService.playButton();
+            close();
+        });
         const double = this.node.getChildByName('btn_double')?.getComponent(Button);
         if (double) { double.interactable = false; double.node.off(Button.EventType.CLICK); }
         const host = this.node.getChildByName('RewardHost') ?? new Node('RewardHost');

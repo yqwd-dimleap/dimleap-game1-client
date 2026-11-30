@@ -1,13 +1,19 @@
 export interface StoragePort { getItem(key: string): string | null; setItem(key: string, value: string): void }
+export interface AudioSettings {
+    music: boolean;
+    effects: boolean;
+}
 export interface PlayerSave {
-    schema: 1; sound: boolean; matches: number; netStars?: number; merit?: number;
+    schema: 1; music: boolean; effects: boolean; matches: number; netStars?: number; merit?: number;
+    /** Legacy aggregate setting retained so older local saves can be migrated. */
+    sound?: boolean;
     identity?: { playerId: string; nickname: string; avatar: number };
 }
 export class Save {
     private readonly key = 'runestone.player.v2';
     constructor(private storage: StoragePort) {}
     read(): PlayerSave {
-        const defaults: PlayerSave = { schema: 1, sound: true, matches: 0 };
+        const defaults: PlayerSave = { schema: 1, music: true, effects: true, matches: 0 };
         try {
             const raw = this.storage.getItem(this.key);
             if (!raw) return defaults;
@@ -20,9 +26,15 @@ export class Save {
                 !Number.isInteger(identity.avatar) || identity.avatar < 1 || identity.avatar > 8)) throw new Error('Invalid player identity');
             if (data.netStars !== undefined && (!Number.isSafeInteger(data.netStars) || data.netStars < 0)) throw new Error('Invalid rank stars');
             if (data.merit !== undefined && (!Number.isSafeInteger(data.merit) || data.merit < 0)) throw new Error('Invalid merit');
-            if (data.schema !== 1 || typeof data.sound !== 'boolean' || !Number.isSafeInteger(data.matches) || data.matches! < 0)
+            if (data.music !== undefined && typeof data.music !== 'boolean') throw new Error('Invalid music setting');
+            if (data.effects !== undefined && typeof data.effects !== 'boolean') throw new Error('Invalid effects setting');
+            if (data.sound !== undefined && typeof data.sound !== 'boolean') throw new Error('Invalid legacy sound setting');
+            if (data.schema !== 1 || !Number.isSafeInteger(data.matches) || data.matches! < 0)
                 throw new Error('Unsupported or invalid player save');
-            return data as PlayerSave;
+            const legacySound = data.sound;
+            const music = data.music ?? legacySound ?? true;
+            const effects = data.effects ?? legacySound ?? true;
+            return { ...data, schema: 1, music, effects, sound: music && effects, matches: data.matches! };
         } catch (error) { console.warn('[Save] read failed; original storage retained', error); return defaults; }
     }
     write(data: PlayerSave): boolean {

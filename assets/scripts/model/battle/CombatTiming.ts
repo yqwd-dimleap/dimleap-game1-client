@@ -65,10 +65,13 @@ export function projectilePose(p: { hero?: HeroId; kind: ProjectileKind; x: numb
  * Ranged attacks retain the fixed attack clip followed by attack_wait_s.
  */
 export function attackTiming(hero: HeroId, attackTier: 1 | 2, attackRate: number, attackWait = 0): {
-    duration: number; windup: number; projectileSpeed: number; cooldown: number;
+    duration: number; windup: number; projectileSpeed: number; recovery: number; cooldown: number;
 } {
     const ranged = attackTier === 2;
     const duration = ranged ? 2 / 3 : 1 / Math.max(.01, attackRate);
+    // Ranged units explicitly rest in idle for the configured interval after the attack
+    // clip. Melee units keep their existing attack-rate cadence without an idle pause.
+    const recovery = ranged ? Math.max(0, attackWait) : 0;
     return { duration, windup: duration * (ranged ? .5 : .45), projectileSpeed: rangedAttack(hero)?.speed ?? 0,
-        cooldown: ranged ? duration + Math.max(0, attackWait) : duration };
+        recovery, cooldown: duration + recovery };
 }

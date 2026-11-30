@@ -5,6 +5,7 @@ import type { PlayerProfile } from '../../model/player/PlayerProfile';
 import { playerRank } from '../../model/player/PlayerRank';
 import { loadPlayerBadge, PLAYER_RANK_BUNDLE, RANK_LEVEL_PREFAB_PATH } from '../common/PlayerUIAssets';
 import { RankLevelAssets, RankLevelView } from '../season/RankLevelView';
+import { AudioService } from '../../audio/AudioService';
 
 @_decorator.ccclass('PlayerInfoView')
 export class PlayerInfoView extends Component {
@@ -17,7 +18,10 @@ export class PlayerInfoView extends Component {
     private rankAssets?: RankLevelAssets;
     private rankProfile?: Readonly<PlayerProfile>;
     private openSettings?: () => void;
-    private readonly clickSettings = (): void => { this.openSettings?.(); };
+    private readonly clickSettings = (): void => {
+        AudioService.playButton();
+        this.openSettings?.();
+    };
     /**
      * PlayerInfo has two authored layouts in the project history.  The current
      * compact layout nests nickname/playerID under btn_avatar_frame, while the

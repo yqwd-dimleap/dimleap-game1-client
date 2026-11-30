@@ -5,6 +5,7 @@ import type { PlayerProfile } from '../../../model/player/PlayerProfile';
 import { playerRank } from '../../../model/player/PlayerRank';
 import { loadPlayerBadge, PLAYER_RANK_BUNDLE, RANK_LEVEL_PREFAB_PATH } from '../../../ui/common/PlayerUIAssets';
 import { RankLevelAssets, RankLevelView } from '../../../ui/season/RankLevelView';
+import { AudioService } from '../../../audio/AudioService';
 
 export interface SettlementReward {
     ok: boolean;
@@ -16,6 +17,7 @@ export interface SettlementReward {
 export class BattleSettlementView extends Component {
     private ui?: ViewNodes;
     private back?: () => void;
+    private backClick?: () => void;
     private backNode?: Node;
     private detail?: Label;
     private data?: sp.SkeletonData;
@@ -35,7 +37,7 @@ export class BattleSettlementView extends Component {
         ui.at('bg/fail_icon', Sprite).spriteFrame = failureArt;
         this.detail = this.node.getChildByPath('Detail')?.getComponent(Label) ?? this.createDetailLabel();
         const doubleReward = this.node.getChildByName('btn_double');
-        if (doubleReward) doubleReward.active = false;
+        // if (doubleReward) doubleReward.active = false;
     }
     show(winner: 0 | 1 | 'draw', detail: string, player: Readonly<PlayerProfile>,
         resources: ResourceLoader, back: () => void, reward: SettlementReward): void {
@@ -60,7 +62,14 @@ export class BattleSettlementView extends Component {
         this.renderPlayer(player, resources);
         const spine = ui.at('ani', sp.Skeleton);
         this.playSpine(spine, winner === 0 ? 'shengli' : 'shibai');
-        this.unbindBack(); this.back = back; this.backNode = ui.path('btn_back'); this.backNode.on(Button.EventType.CLICK, back);
+        this.unbindBack();
+        this.back = back;
+        this.backNode = ui.path('btn_back');
+        this.backClick = () => {
+            AudioService.playButton();
+            back();
+        };
+        this.backNode.on(Button.EventType.CLICK, this.backClick);
     }
     private setRewardValue(path: string, value: number): void {
         const label = this.node.getChildByPath(path)?.getComponent(Label);
@@ -160,8 +169,8 @@ export class BattleSettlementView extends Component {
         }
     }
     private unbindBack(): void {
-        if (this.back && isValid(this.backNode, true)) this.backNode!.off(Button.EventType.CLICK, this.back);
-        this.back = undefined; this.backNode = undefined;
+        if (this.backClick && isValid(this.backNode, true)) this.backNode!.off(Button.EventType.CLICK, this.backClick);
+        this.back = undefined; this.backClick = undefined; this.backNode = undefined;
     }
     onDestroy(): void {
         this.playRequest++; this.playerRevision++;

@@ -1,5 +1,6 @@
 import { _decorator, Button, Component, isValid } from 'cc';
 import { ViewNodes } from '../binding/ViewNodes';
+import { AudioService } from '../../audio/AudioService';
 
 /** Authored card actions; the collection owns roster state and modal navigation. */
 @_decorator.ccclass('HeroSelectView')
@@ -11,8 +12,9 @@ export class HeroSelectView extends Component {
         this.dispose();
         for (const [path, click] of [['btn_roleInfo', info], ['btn_up', select], ['btn_down', remove]] as const) {
             const node = this.ui.at(path, Button).node;
-            node.on(Button.EventType.CLICK, click);
-            this.listeners.push(() => { if (isValid(node, true)) node.off(Button.EventType.CLICK, click); });
+            const withSound = (): void => { AudioService.playButton(); click(); };
+            node.on(Button.EventType.CLICK, withSound);
+            this.listeners.push(() => { if (isValid(node, true)) node.off(Button.EventType.CLICK, withSound); });
         }
     }
     render(onField: boolean, space: boolean): void {

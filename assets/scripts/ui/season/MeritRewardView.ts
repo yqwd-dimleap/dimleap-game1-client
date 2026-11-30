@@ -1,6 +1,7 @@
 import { _decorator, Button, Component, EventTouch, isValid, Node, UITransform } from 'cc';
 import type { MeritReward } from '../../model/config/GameTables';
 import { MeritRewardState } from '../../model/season/MeritRewards';
+import { AudioService } from '../../audio/AudioService';
 
 @_decorator.ccclass('MeritRewardView')
 export class MeritRewardView extends Component {
@@ -26,7 +27,11 @@ export class MeritRewardView extends Component {
         if (dx * dx + dy * dy > 144) this.clearTimer();
     };
     private readonly end = (): void => { this.clearTimer(); };
-    private readonly click = (): void => { if (!this.longPress) this.claim?.(); };
+    private readonly click = (): void => {
+        if (this.longPress) return;
+        AudioService.playButton();
+        this.claim?.();
+    };
 
     initialize(reward: MeritReward, state: MeritRewardState, claim: () => void, detail: (anchor: Node) => void): void {
         this.dispose(); this.reward = reward; this.claim = claim; this.detail = detail;

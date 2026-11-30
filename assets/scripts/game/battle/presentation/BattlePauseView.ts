@@ -1,5 +1,6 @@
 import { _decorator, BlockInputEvents, Button, Component, isValid, Node } from 'cc';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
+import { AudioService } from '../../../audio/AudioService';
 
 const { ccclass } = _decorator;
 
@@ -37,7 +38,8 @@ export class BattlePauseView extends Component {
 
     private bind(path: string, action: () => void): void {
         const button = this.nodes.at(path, Button);
-        button.node.on(Button.EventType.CLICK, action);
-        this.bindings.push({ node: button.node, action });
+        const click = (): void => { AudioService.playButton(); action(); };
+        button.node.on(Button.EventType.CLICK, click);
+        this.bindings.push({ node: button.node, action: click });
     }
 }

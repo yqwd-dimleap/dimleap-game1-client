@@ -17,6 +17,8 @@ import { PlayerSettingsController } from './PlayerSettingsController';
 import { MeritRewardController } from '../season/MeritRewardController';
 import { ToastService } from '../../ui/common/ToastService';
 import { RemoteContentPrewarm } from '../battle/tutorial/RemotePrewarm';
+import { AudioService } from '../../audio/AudioService';
+import { AUDIO_CLIPS } from '../../audio/AudioCatalog';
 const { ccclass } = _decorator;
 
 /** The current authored home page owns only its battle entry. BottomNav owns page navigation. */
@@ -45,8 +47,7 @@ export class HomeController extends UIBase {
         if (!player) throw new Error('HomeView requires PlayerInfo/PlayerInfoView');
         const app = GameApp.instance;
         this.playerInfo = player;
-        this.settings = new PlayerSettingsController(app, modals, message => this.report?.(message),
-            visible => this.waiting?.(visible));
+        this.settings = new PlayerSettingsController(app, modals, message => this.report?.(message));
         this.rewards = new MeritRewardController(app, modals, message => this.report?.(message),
             () => this.refreshMiddleMerit());
         player.initialize(() => this.settings?.open());
@@ -78,9 +79,15 @@ export class HomeController extends UIBase {
             this.battleButton.interactable = true;
         }
         StartupTrace.mark('home-interactive');
+        AudioService.playMusic(AUDIO_CLIPS.musicMenu);
+        // AudioService.play('sceneReady', .45, 0);
         RemoteContentPrewarm.startAfterHome(app, () => !this.disposed && !this.busy);
     }
-    show(): void { this.refreshMiddleMerit(); }
+    show(): void {
+        // Cached home pages do not run initialize again after returning from battle.
+        AudioService.playMusic(AUDIO_CLIPS.musicMenu);
+        this.refreshMiddleMerit();
+    }
     private refreshMiddleMerit(): void {
         if (!this.middle || this.disposed) return;
         const generation = ++this.meritGeneration;
@@ -94,10 +101,12 @@ export class HomeController extends UIBase {
     }
     private async enterBattle(): Promise<void> {
         if (this.busy) return;
+        AudioService.playButton();
         if (!GameApp.instance.heroes.snapshot().lineup.some(Boolean)) {
             ToastService.show('至少选择一个英雄上阵');
             return;
         }
+        AudioService.stopMusic();
         this.busy = true;
         if (this.middle) this.middle.setEnabled(false);
         if (this.battleButton) this.battleButton.interactable = false;
@@ -132,6 +141,7 @@ export class HomeController extends UIBase {
             if (this.battleButton) this.battleButton.interactable = true;
             this.navigationBusy?.(false);
             console.error('[Home] battle load failed', error);
+            AudioService.playMusic(AUDIO_CLIPS.musicMenu);
             this.report?.(`战斗加载失败，可再次点击开始战斗重试：${String(error)}`);
         }
     }

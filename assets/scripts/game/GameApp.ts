@@ -18,9 +18,11 @@ import { StartupTrace } from '../core/StartupTrace';
 import { assertCompatibleVersion, CLIENT_VERSION } from '../model/config/BuildInfo';
 import { SeasonStore } from '../model/season/SeasonStore';
 import { PlayerProfile, validatePlayerProfile } from '../model/player/PlayerProfile';
+import { parsePlayerNickname } from '../model/player/PlayerNickname';
 import { HERO_IDS, HeroId } from '../model/config/PrototypeConfig';
 import { TutorialStateStore } from '../core/TutorialState';
 import { DEBUG } from 'cc/env';
+import { AudioService } from '../audio/AudioService';
 
 export interface AppEvents {
     'match:finished': { winner: 0 | 1 };
@@ -53,7 +55,7 @@ export class GameApp {
     readonly tutorial = new TutorialStateStore(sys.localStorage);
     readonly heroes = new HeroProgressStore();
     readonly seasons = new SeasonStore();
-    player: PlayerSave = { schema: 1, sound: true, matches: 0 };
+    player: PlayerSave = { schema: 1, music: true, effects: true, matches: 0 };
     profile!: Readonly<PlayerProfile>;
     battleMatch?: BattleMatch;
     battleStart?: CloudBattleStart;
@@ -75,12 +77,18 @@ export class GameApp {
             MemoryGuard.install();
             this.cleanupLegacyStorage();
             const local = this.save.read();
-            this.player = { ...this.player, sound: local.sound };
+            this.player = {
+                ...this.player,
+                music: local.music,
+                effects: local.effects,
+                sound: local.music && local.effects,
+            };
             const asset = await new Promise<JsonAsset>((resolve, reject) => resources.load('config/app', JsonAsset,
                 (error, value) => error ? reject(error) : resolve(value)));
             this.config = parseConfig(asset.json);
             this.res = new Res(this.config, this.platform, sys.localStorage);
             await this.res.initialize();
+            AudioService.configure(this.res, this.player);
             this.api = new Api(this.platform, resolveApiBaseUrl(this.config));
             this.cloud = new CloudClient(this.api, this.platform);
             const rows = await Promise.all(GAME_TABLE_NAMES.map(async name => {
@@ -176,6 +184,14 @@ export class GameApp {
     }
 
     async updateProfile(patch: { nickname?: string; avatarId?: number }): Promise<boolean> {
+        if (patch.nickname !== undefined) {
+            const parsed = parsePlayerNickname(patch.nickname);
+            if (parsed.error) {
+                console.warn('[Cloud] nickname rejected before request:', parsed.error);
+                return false;
+            }
+            patch = { ...patch, nickname: parsed.nickname };
+        }
         try {
             const state = await this.cloud.request<CloudBootstrap>('/player/profile', {
                 method: 'PATCH', body: patch,
@@ -267,8 +283,27 @@ export class GameApp {
     }
 
     setSound(sound: boolean): boolean {
-        this.player = { ...this.player, sound };
+        this.player = { ...this.player, music: sound, effects: sound, sound };
+        AudioService.setMusicEnabled(sound);
+        AudioService.setEffectsEnabled(sound);
         this.events.emit('settings:changed', this.player);
+        this.syncDebugState();
+        return this.save.write(this.player);
+    }
+
+    setMusicEnabled(music: boolean): boolean {
+        this.player = { ...this.player, music, sound: music && this.player.effects };
+        AudioService.setMusicEnabled(music);
+        this.events.emit('settings:changed', this.player);
+        this.syncDebugState();
+        return this.save.write(this.player);
+    }
+
+    setEffectsEnabled(effects: boolean): boolean {
+        this.player = { ...this.player, effects, sound: this.player.music && effects };
+        AudioService.setEffectsEnabled(effects);
+        this.events.emit('settings:changed', this.player);
+        this.syncDebugState();
         return this.save.write(this.player);
     }
 
@@ -293,7 +328,9 @@ export class GameApp {
         this.claimedMilestoneIds = [...season.claimedMilestoneIds];
         this.player = {
             schema: 1,
-            sound: this.player.sound,
+            music: this.player.music,
+            effects: this.player.effects,
+            sound: this.player.music && this.player.effects,
             matches: player.matches,
             netStars: player.netStars,
             merit: player.merit,

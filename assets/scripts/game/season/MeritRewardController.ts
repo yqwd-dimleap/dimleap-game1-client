@@ -6,6 +6,7 @@ import type { ModalPresenter } from '../../ui/common/ModalHost';
 import { GetRewardView } from '../../ui/season/GetRewardView';
 import { RewardDetailView } from '../../ui/season/RewardDetailView';
 import { GameApp } from '../GameApp';
+import { AudioService } from '../../audio/AudioService';
 
 interface RewardAssets {
     detail: Prefab;
@@ -51,6 +52,8 @@ export class MeritRewardController {
                 this.report(result.message);
                 return;
             }
+            AudioService.play('rewardClaim', .68, 0);
+            AudioService.play('coinMultiple', .42, 80);
             this.changed();
             await this.open('reward', reward);
         } catch (error) {
@@ -89,6 +92,7 @@ export class MeritRewardController {
                     : undefined,
                 closed: () => this.release(kind, entry),
             });
+            AudioService.play(kind === 'detail' ? 'popupOpen' : 'popupShow', .56, 0);
 
             if (kind === 'detail') {
                 const view = node.getComponent(RewardDetailView);
@@ -99,6 +103,7 @@ export class MeritRewardController {
                 if (!view) throw new Error('GetReward prefab requires GetRewardView');
                 await view.initialize(reward, entry.scope, assets.detail, assets.gold, assets.hero,
                     () => { if (isValid(node, true)) this.modals.close(node); });
+                AudioService.play('rewardDrop', .48, 0);
             }
         } catch (error) {
             if (entry.node && isValid(entry.node, true)) this.modals.close(entry.node);

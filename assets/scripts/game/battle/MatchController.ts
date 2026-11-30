@@ -8,8 +8,10 @@ import { BattlePauseView } from './presentation/BattlePauseView';
 import { createBattleMatch, matchSearchWait, MATCH_TIMING } from '../../model/battle/BattleMatch';
 import type { BattleMatch } from '../../model/battle/BattleMatch';
 import { HERO_ICON_PATHS } from '../../model/hero/HeroPortraits';
-import { BATTLE_PAUSE_PREFAB_PATH, MATCH_SPINE_PATH, ROUND_SETTLEMENT_PREFAB_PATH,
-    SETTLEMENT_ART_PATHS, SETTLEMENT_PREFAB_PATH, SETTLEMENT_SPINE_PATH, battleMapById } from './BattleContent';
+import {
+    BATTLE_PAUSE_PREFAB_PATH, MATCH_SPINE_PATH, ROUND_SETTLEMENT_PREFAB_PATH,
+    SETTLEMENT_ART_PATHS, SETTLEMENT_PREFAB_PATH, SETTLEMENT_SPINE_PATH, battleMapById
+} from './BattleContent';
 import { TEAM_COLORS } from '../../ui/theme/BattleTheme';
 import { CombatRunner } from './combat/CombatRunner';
 import { BattleSession } from './BattleSession';
@@ -18,8 +20,10 @@ import { DeploymentController } from './deployment/DeploymentController';
 import { ResourceScope } from '../../core/ResourceScope';
 import { BUNDLES } from '../../core/Bundles';
 import { createBattleConfig } from '../../model/battle/BattleConfig';
-import { _decorator, Component, Node, Label, Graphics, Color, Prefab, EffectAsset,
-    instantiate, isValid, PhysicsSystem2D, Vec2, Vec3, UITransform, BoxCollider2D, Camera, Canvas, game, Game, Collider2D, Contact2DType, IPhysics2DContact, sys, SpriteFrame, sp } from 'cc';
+import {
+    _decorator, Component, Node, Label, Graphics, Color, Prefab, EffectAsset,
+    instantiate, isValid, PhysicsSystem2D, Vec2, Vec3, UITransform, BoxCollider2D, Camera, Canvas, game, Game, Collider2D, Contact2DType, IPhysics2DContact, sys, SpriteFrame, sp
+} from 'cc';
 import { BattleWorldView } from './presentation/BattleWorldView';
 import { arenaEdges, bonusAt, configureArenaFromRails, RailRect, Deployment, DEPLOYABLE_HERO_IDS, HeroId, HEROES, HERO_IDS, Point, RULES, Team, distance } from '../../model/config/PrototypeConfig';
 import { TokenBody } from './physics/TokenBody';
@@ -51,6 +55,8 @@ import { NewbieGuideView } from './tutorial/NewbieGuideView';
 import { RemoteContentPrewarm } from './tutorial/RemotePrewarm';
 import { DEBUG } from 'cc/env';
 import { GM_VISIBLE } from '../../core/Gm';
+import { AudioService } from '../../audio/AudioService';
+import { AUDIO_CLIPS } from '../../audio/AudioCatalog';
 const { ccclass } = _decorator;
 interface Effect extends AttackEvent { life: number }
 
@@ -69,10 +75,19 @@ export class MatchController extends Component {
         introReady: () => this.hud.introReady,
         launch: (token, shot) => {
             this.tutorialGuide?.hideShootGuide();
+            AudioService.play('slingRelease', .7, 90);
             this.sling().release(); this.camera?.frame('flight'); token.node.setParent(this.tokenRoot, true); token.launch(shot.vx, shot.vy);
         },
-        reinforce: point => this.deploymentFx?.reinforce(point), prepareTurn: () => this.prepareTurn(), snapshot: () => this.getSnapshot(),
-        showCannotTurn: team => this.hud.showCannotTurn(team), hideCannotTurn: () => this.hud.hideCannotTurn(),
+        reinforce: point => {
+            // One readable reveal accent even when several bases reinforce together.
+            AudioService.play('cardUncover', .58, 120);
+            this.deploymentFx?.reinforce(point);
+        },
+        prepareTurn: () => this.prepareTurn(), snapshot: () => this.getSnapshot(),
+        showCannotTurn: team => {
+            // AudioService.play('outOfMana', .7, 160);
+            this.hud.showCannotTurn(team);
+        }, hideCannotTurn: () => this.hud.hideCannotTurn(),
         shotSettled: bonuses => { if (this.tutorialStage === 'shoot' && bonuses[0] > 0) this.finishTutorialGuide(); },
     });
     private static tuningStore?: BattleTuningStore;
@@ -254,28 +269,28 @@ export class MatchController extends Component {
             if (!this.matching) throw new Error('MatchView requires MatchView component');
             this.matching.initialize(match, this.avatars as SpriteFrame[], () => { void this.returnHome(); });
             // Defer battle input until both real assets and the transition animation are ready.
-            void matchAnimation.then(data => { if (isValid(this.matching, true)) this.matching!.animate(data); }).catch(() => {});
+            void matchAnimation.then(data => { if (isValid(this.matching, true)) this.matching!.animate(data); }).catch(() => { });
             let handPrefab: Prefab, cardPrefab: Prefab, vsPrefab: Prefab, arrowPrefab: Prefab;
             let pausePrefab: Prefab, roundSettlementPrefab: Prefab, settlementPrefab: Prefab;
             let blueLine: SpriteFrame, redLine: SpriteFrame;
             let settlementData: sp.SkeletonData, victoryArt: SpriteFrame, failureArt: SpriteFrame;
             [this.tokenPrefab, this.unitPrefab, handPrefab, cardPrefab, vsPrefab, arrowPrefab, blueLine, redLine,
                 pausePrefab, roundSettlementPrefab, settlementPrefab, settlementData, victoryArt, failureArt] = await Promise.all([
-                resources.load(BUNDLES.battleRuntime, 'prefabs/HeroToken', Prefab, undefined, 'critical'),
-                resources.load(BUNDLES.battleRuntime, 'prefabs/Unit', Prefab, undefined, 'critical'),
-                resources.load(BUNDLES.battleRuntime, 'prefabs/BattleHand', Prefab, undefined, 'normal'),
-                resources.load(BUNDLES.battleRuntime, 'prefabs/BattleCard', Prefab, undefined, 'normal'),
-                resources.load(BUNDLES.battleRuntime, 'prefabs/VSView', Prefab, undefined, 'normal'),
-                resources.load(BUNDLES.battleRuntime, 'prefabs/ArrowProjectile', Prefab, undefined, 'normal'),
-                resources.load(BUNDLES.battleRuntime, 'textures/ui/blue_line/spriteFrame', SpriteFrame, undefined, 'normal'),
-                resources.load(BUNDLES.battleRuntime, 'textures/ui/red_line/spriteFrame', SpriteFrame, undefined, 'normal'),
-                resources.load(BUNDLES.battleRuntime, BATTLE_PAUSE_PREFAB_PATH, Prefab, undefined, 'normal'),
-                resources.load(BUNDLES.battleRuntime, ROUND_SETTLEMENT_PREFAB_PATH, Prefab, undefined, 'normal'),
-                resources.load(BUNDLES.battleRuntime, SETTLEMENT_PREFAB_PATH, Prefab, undefined, 'normal'),
-                resources.load(BUNDLES.battleRuntime, SETTLEMENT_SPINE_PATH, sp.SkeletonData, undefined, 'normal'),
-                resources.load(BUNDLES.battleRuntime, SETTLEMENT_ART_PATHS.victory, SpriteFrame, undefined, 'normal'),
-                resources.load(BUNDLES.battleRuntime, SETTLEMENT_ART_PATHS.failure, SpriteFrame, undefined, 'normal'),
-            ]);
+                    resources.load(BUNDLES.battleRuntime, 'prefabs/HeroToken', Prefab, undefined, 'critical'),
+                    resources.load(BUNDLES.battleRuntime, 'prefabs/Unit', Prefab, undefined, 'critical'),
+                    resources.load(BUNDLES.battleRuntime, 'prefabs/BattleHand', Prefab, undefined, 'normal'),
+                    resources.load(BUNDLES.battleRuntime, 'prefabs/BattleCard', Prefab, undefined, 'normal'),
+                    resources.load(BUNDLES.battleRuntime, 'prefabs/VSView', Prefab, undefined, 'normal'),
+                    resources.load(BUNDLES.battleRuntime, 'prefabs/ArrowProjectile', Prefab, undefined, 'normal'),
+                    resources.load(BUNDLES.battleRuntime, 'textures/ui/blue_line/spriteFrame', SpriteFrame, undefined, 'normal'),
+                    resources.load(BUNDLES.battleRuntime, 'textures/ui/red_line/spriteFrame', SpriteFrame, undefined, 'normal'),
+                    resources.load(BUNDLES.battleRuntime, BATTLE_PAUSE_PREFAB_PATH, Prefab, undefined, 'normal'),
+                    resources.load(BUNDLES.battleRuntime, ROUND_SETTLEMENT_PREFAB_PATH, Prefab, undefined, 'normal'),
+                    resources.load(BUNDLES.battleRuntime, SETTLEMENT_PREFAB_PATH, Prefab, undefined, 'normal'),
+                    resources.load(BUNDLES.battleRuntime, SETTLEMENT_SPINE_PATH, sp.SkeletonData, undefined, 'normal'),
+                    resources.load(BUNDLES.battleRuntime, SETTLEMENT_ART_PATHS.victory, SpriteFrame, undefined, 'normal'),
+                    resources.load(BUNDLES.battleRuntime, SETTLEMENT_ART_PATHS.failure, SpriteFrame, undefined, 'normal'),
+                ]);
             if (!isValid(this, true) || this.leaving) return;
             const pauseRoot = instantiate(pausePrefab);
             this.setUILayer(pauseRoot);
@@ -343,6 +358,7 @@ export class MatchController extends Component {
             if (searchWait > 0) await new Promise<void>(resolve => this.scheduleOnce(resolve, searchWait));
             if (!isValid(this, true) || this.leaving) return;
             this.matching.lockOpponent();
+            AudioService.play('playerFound', .62, 0);
             console.info(`[Battle] matched opponent: ${match.red.nickname}`);
             await new Promise<void>(resolve => this.scheduleOnce(resolve, MATCH_TIMING.lock));
             if (!isValid(this, true) || this.leaving) return;
@@ -486,6 +502,8 @@ export class MatchController extends Component {
         const lineup = tutorialBattle ? STARTER_LINEUP : profile.lineup;
         this.session.budget = new DeploymentBudget(lineup, STARTER_LINEUP);
         this.session.mode = mode; this.session.turn = startingTeam; this.session.phase = 'overview'; this.session.timer = 0;
+        AudioService.stopMusic();
+        AudioService.play('roundStart', .68, 0);
         this.session.quiet = 0; this.combatRunner.accumulator = 0; this.serial = 0; this.collisions = 0; this.wallHits = 0;
         this.session.latestOutcome = ''; this.session.lastShot = null; this.session.selected = null; this.session.lastBotPlan = null;
         // Reuse the first prepared map; random layouts must not roll again after async loading.
@@ -513,7 +531,9 @@ export class MatchController extends Component {
         token.getComponent(Collider2D)!.on(Contact2DType.BEGIN_CONTACT, this.onContact, this);
         token.getComponent(Collider2D)!.on(Contact2DType.PRE_SOLVE, this.onPreSolve, this);
         node.active = true;
-        this.session.tokens.push(token); return token;
+        this.session.tokens.push(token);
+        AudioService.play('tokenSpawn', .58, 90);
+        return token;
     }
 
     private setUILayer(node: Node): void {
@@ -530,9 +550,11 @@ export class MatchController extends Component {
             if (!node || !collider) throw new Error(`Arena wall missing: ${name}`);
             if (!node.activeInHierarchy || !collider.enabledInHierarchy || Math.abs(node.angle % 360) > .001 || node.scale.x <= 0 || node.scale.y <= 0)
                 throw new Error(`Arena wall must be active and axis aligned: ${name}`);
-            rails[key] = { x: node.position.x + collider.offset.x * node.scale.x,
+            rails[key] = {
+                x: node.position.x + collider.offset.x * node.scale.x,
                 y: node.position.y + collider.offset.y * node.scale.y,
-                width: collider.size.width * node.scale.x, height: collider.size.height * node.scale.y };
+                width: collider.size.width * node.scale.x, height: collider.size.height * node.scale.y
+            };
             if (collider.restitution !== RULES.wallRestitution) {
                 collider.restitution = RULES.wallRestitution; collider.apply();
             }
@@ -599,16 +621,21 @@ export class MatchController extends Component {
         return pull;
     }
 
-    private prepareTurn(): void { return this.deploymentFlow.prepareTurn(); }
+    private prepareTurn(): void {
+        return this.deploymentFlow.prepareTurn();
+    }
 
     private availableCards(): HeroId[] { return this.deploymentFlow.availableCards(); }
     private selectHero(hero: HeroId): void {
         const selecting = this.session.phase === 'selecting';
         this.deploymentFlow.selectHero(hero);
-        if (selecting && this.session.phase === 'framing') this.beginTutorialShoot();
+        if (selecting && this.session.phase === 'framing') {
+            this.beginTutorialShoot();
+        }
     }
     private aim(dx: number, dy: number): void {
         if (!this.session.pending || (this.session.phase !== 'ready' && this.session.phase !== 'ai')) return;
+        AudioService.play('slingDraw', .42, 850);
         this.clearAim(false);
         const pull = this.pullToken(dx, dy);
         const shot = shotFromDrag(pull.x, pull.y, this.session.turn, this.pullLimit());
@@ -656,6 +683,7 @@ export class MatchController extends Component {
         if (theirs) this.collisions++;
         else this.wallHits++;
         if (this.session.phase !== 'settling' || !this.deploymentFx) return;
+        AudioService.play('collision', theirs ? .58 : .38, 110);
         const point = contact?.getWorldManifold().points[0];
         if (!point) return;
         const root = this.world.effects.getComponent(UITransform)!;
@@ -693,7 +721,13 @@ export class MatchController extends Component {
         if (!deploying && this.session.phase === 'combat') {
             const finishing = this.combatRunner.advance(this.model!, dt, this.fast, false, (events, elapsed) => {
                 this.arrows?.impact(events, elapsed);
-                for (const event of events) if (event.phase === 'impact') this.effects.push({ ...event, life: .18 });
+                for (const event of events) {
+                    if (event.phase === 'attack') AudioService.playHeroAttack(event.hero);
+                    if (event.phase === 'impact') {
+                        AudioService.playImpact(event.hero, event.splash);
+                        this.effects.push({ ...event, life: .18 });
+                    }
+                }
             });
             if (finishing) { this.session.phase = 'finishing'; this.session.timer = 0; }
             this.syncCombatViews(this.model!.elapsed, dt);
@@ -728,6 +762,9 @@ export class MatchController extends Component {
 
     private beginCombat(): void {
         this.clearAim(); this.mapView?.clearHighlights(); this.camera?.frame('combat');
+        AudioService.stopMusic();
+        AudioService.play('battleStart', .68, 0);
+        AudioService.play('tokenSpawnUnits', .65, 0);
         const data = this.deployment(); this.model = new CombatModel(data, this.session.zones, {
             config: createBattleConfig(this.session.zones),
             obstacles: this.session.obstacles,
@@ -763,6 +800,7 @@ export class MatchController extends Component {
 
     private resolveRound(roundWinner: Team | 'draw'): void {
         if (this.session.phase === 'result' || this.leaving) return;
+        AudioService.stopMusic();
         this.session.phase = 'result'; this.hand!.node.active = false;
         this.throwInput?.cancel(); PhysicsSystem2D.instance.enable = false;
         const resolution = this.series.record(roundWinner);
@@ -782,8 +820,10 @@ export class MatchController extends Component {
             this.playRoundSettlement(roundWinner, resolution, summary);
         }, ROUND_SETTLEMENT_DELAY);
         if (DEBUG) {
-            console.info('[Battle] round', JSON.stringify({ resolution, currentRound: this.series.currentRound,
-                settlementDelay: ROUND_SETTLEMENT_DELAY }));
+            console.info('[Battle] round', JSON.stringify({
+                resolution, currentRound: this.series.currentRound,
+                settlementDelay: ROUND_SETTLEMENT_DELAY
+            }));
         }
     }
 
@@ -795,6 +835,7 @@ export class MatchController extends Component {
         if (DEBUG) console.info('[Battle] round-settlement-open', JSON.stringify({
             round: resolution.round, winner: roundWinner, delay: ROUND_SETTLEMENT_DELAY,
         }));
+        AudioService.play(roundWinner === 0 ? 'roundWon' : roundWinner === 1 ? 'roundLost' : 'popupShow', .58, 0);
         void this.runRoundPresentation(roundWinner, resolution, summary);
     }
 
@@ -844,6 +885,9 @@ export class MatchController extends Component {
         const app = GameApp.instance;
         const reward = await app.finishMatch(winner);
         if (!isValid(this, true) || this.leaving) return;
+        AudioService.stopMusic();
+        AudioService.play(winner === 0 ? 'playerWon' : 'playerLost', .62, 0);
+        if (reward.ok && winner === 0) AudioService.play('coinMultiple', .4, 0);
         if (app.isTutorialBattle) {
             app.completeTutorial();
             this.tutorialStage = 'done';
@@ -934,7 +978,7 @@ export class MatchController extends Component {
         this.hadEffects = this.effects.length > 0;
     }
 
-    private refreshScore(): void {}
+    private refreshScore(): void { }
 
     private refreshHud(): void {
         const deploying = ['overview', 'selecting', 'framing', 'ready', 'settling', 'ai'].includes(this.session.phase);
@@ -944,30 +988,38 @@ export class MatchController extends Component {
     }
 
     getSnapshot(): object {
-        return { matchStage: this.matchStage, hand: this.session.hand, revision: this.revision, mode: this.session.mode, phase: this.session.phase, turn: this.session.turn, selected: this.session.selected,
+        return {
+            matchStage: this.matchStage, hand: this.session.hand, revision: this.revision, mode: this.session.mode, phase: this.session.phase, turn: this.session.turn, selected: this.session.selected,
             series: { round: this.series.currentRound, startingTeam: this.series.startingTeam, score: this.series.score, lives: this.series.lives, complete: this.series.complete, winner: this.series.winner },
             used: this.session.budget.used.map(h => h.slice()), actionPoints: this.session.budget.remaining.slice(), lineup: this.session.budget.lineups, pending: this.session.pending?.snapshot() ?? null,
-            tokens: this.deployment().map(t => ({ ...t,
-                bonus: bonusAt(t, this.session.zones, RULES.tokenRadius, RULES.zoneContactDepth) })), collisions: this.collisions,
+            tokens: this.deployment().map(t => ({
+                ...t,
+                bonus: bonusAt(t, this.session.zones, RULES.tokenRadius, RULES.zoneContactDepth)
+            })), collisions: this.collisions,
             wallHits: this.wallHits, arena: { width: RULES.width, height: RULES.height, ...arenaEdges() }, camera: this.camera?.snapshot(), worldScale: this.board.scale, lastShot: this.session.lastShot, outcome: this.session.latestOutcome,
-            map: { id: this.session.mapId, seed: this.mapView?.seed ?? null, zones: this.session.zones,
+            map: {
+                id: this.session.mapId, seed: this.mapView?.seed ?? null, zones: this.session.zones,
                 highlightedZones: [...(this.mapView?.highlightedZoneIds ?? [])],
-                obstacles: this.session.obstacles },
+                obstacles: this.session.obstacles
+            },
             tuning: currentTuning(), gmOpen: this.gmVisible, shotDeadline: this.session.shotDeadline,
-            combat: this.model ? { projectiles: this.model.projectiles.length, units: this.model.units, elapsed: this.model.elapsed, winner: this.model.winner, ...this.model.summary() } : null };
+            combat: this.model ? { projectiles: this.model.projectiles.length, units: this.model.units, elapsed: this.model.elapsed, winner: this.model.winner, ...this.model.summary() } : null
+        };
     }
 
     private async returnHome(): Promise<void> {
         if (this.leaving) return;
-        this.leaving = true; this.paused = true; this.throwInput?.cancel(); 
+        this.leaving = true; this.paused = true; this.throwInput?.cancel();
         PhysicsSystem2D.instance.enable = false;
         this.hud.status('返回主界面…');
         try {
             await SceneFlow.instance.prepareHome().catch(error => {
                 console.warn('[Battle] home preload failed; using scene loading fallback:', error);
             });
-            await SceneFlow.instance.enter('home', () => {});
+            AudioService.stopMusic();
+            await SceneFlow.instance.enter('home', () => { });
             GameApp.instance.abandonBattle();
+            AudioService.playMusic(AUDIO_CLIPS.musicMenu);
         }
         catch (error) {
             if (!this.isValid) return;

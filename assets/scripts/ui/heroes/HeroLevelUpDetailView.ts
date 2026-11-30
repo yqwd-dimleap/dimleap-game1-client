@@ -2,6 +2,7 @@ import { _decorator, Button, Component, isValid, Label, sp, tween, Tween, Vec3 }
 import type { HeroDefinition, HeroId } from '../../model/config/PrototypeConfig';
 import { heroStats } from '../../model/hero/HeroProgress';
 import { ViewNodes } from '../binding/ViewNodes';
+import { AudioService } from '../../audio/AudioService';
 
 const { ccclass } = _decorator;
 
@@ -19,12 +20,13 @@ export class HeroLevelUpDetailView extends Component {
         this.dispose();
         const button = this.node.getChildByPath('bg/btn_sure');
         if (!button?.getComponent(Button)) throw new Error('HeroLevelUpDetail requires bg/btn_sure');
-        button.on(Button.EventType.CLICK, close);
+        const closeClick = (): void => { AudioService.playButton(); close(); };
+        button.on(Button.EventType.CLICK, closeClick);
         this.levelUpFx = this.nodes.at('bg/levelup_spine', sp.Skeleton);
         this.levelUpFx.node.active = false;
         this.levelUpFx.clearTracks();
         const listeners: (() => void)[] = this.listeners = [];
-        listeners.push(() => { if (isValid(button, true)) button.off(Button.EventType.CLICK, close); });
+        listeners.push(() => { if (isValid(button, true)) button.off(Button.EventType.CLICK, closeClick); });
     }
 
     render(hero: HeroDefinition, previousLevel: number, currentLevel: number): void {

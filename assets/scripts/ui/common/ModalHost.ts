@@ -1,4 +1,5 @@
 import { _decorator, Button, Component, isValid, Node, UITransform, Vec3, Widget } from 'cc';
+import { AudioService } from '../../audio/AudioService';
 
 export interface ModalOptions {
     /** Visible panel bounds, independent of an authored root's content size. */
@@ -22,7 +23,10 @@ export class ModalHost extends Component implements ModalPresenter {
     private initialized = false;
     private readonly outside = (): void => {
         const top = this.entries[this.entries.length - 1];
-        if (top) this.close(top.content);
+        if (top) {
+            AudioService.playButton(.62);
+            this.close(top.content);
+        }
     };
     initialize(): void {
         if (this.initialized) return;
@@ -45,6 +49,7 @@ export class ModalHost extends Component implements ModalPresenter {
         this.node.setSiblingIndex(this.node.parent!.children.length - 1);
         this.node.getComponent(Widget)?.updateAlignment();
         content.active = true; this.layout();
+        AudioService.play('popupOpen', .52, 80);
     }
     close(content: Node): void {
         const index = this.entries?.findIndex(entry => entry.content === content) ?? -1;

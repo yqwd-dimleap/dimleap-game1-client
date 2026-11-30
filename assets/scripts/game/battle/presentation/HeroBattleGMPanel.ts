@@ -204,7 +204,8 @@ export class HeroBattleGMPanel extends Component {
         this.ui.at('Team/name', Label).string = this.enemy ? '阵营：红方' : '阵营：蓝方';
         this.applyPreviewScale();
         this.renderScaleInfo(stats.range);
-        const cadence = ranged ? `攻击后等待 ${stats.attackWait.toFixed(1)} 秒` : `攻速 ${stats.attackRate.toFixed(1)} 次/秒`;
+        const cadence = ranged ? `攻击 → idle → ${stats.attackWait.toFixed(1)} 秒 → 下一击`
+            : `attack → attack · 攻速 ${stats.attackRate.toFixed(1)} 次/秒`;
         const targets = ranged ? ` · 分散目标 ${targetCount}` : '';
         this.status(`${HEROES[this.selected].name} · ${ranged ? '远程攻击 / 弹体命中' : '近战攻击 / 连续挥砍'} · 攻击范围 ${Math.round(stats.range)} · ${cadence}${targets} · 参数同步实战`);
         this.setPaused(this.paused);

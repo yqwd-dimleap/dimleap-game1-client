@@ -4,6 +4,7 @@ import { livesBeforeRound, type RoundWinner } from '../../../model/battle/Battle
 import type { Team } from '../../../model/battle/types';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
 import { PlayerBadgeView } from './PlayerBadgeView';
+import { AudioService } from '../../../audio/AudioService';
 
 const { ccclass } = _decorator;
 
@@ -121,6 +122,7 @@ export class RoundSettlementView extends Component {
         for (let index = 0; index < RoundSettlementView.ARROW_COUNT; index++) {
             if (index > 0) await this.wait(RoundSettlementView.ARROW_INTERVAL);
             if (request !== this.playRequest || !isValid(this, true)) return;
+            AudioService.play('archerAttackOne', 1, 0);
             const lane = index - (RoundSettlementView.ARROW_COUNT - 1) / 2;
             const node = instantiate(template);
             this.node.addChild(node);

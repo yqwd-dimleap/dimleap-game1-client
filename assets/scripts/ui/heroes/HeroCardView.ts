@@ -1,5 +1,6 @@
 import { ViewNodes } from '../binding/ViewNodes';
 import { _decorator, Button, Component, EventMouse, EventTouch, game, input, Input, isValid, Label, NodeEventType, ProgressBar, ScrollView, Sprite, SpriteFrame, Vec3, view } from 'cc';
+import { AudioService } from '../../audio/AudioService';
 import type { Node as CocosNode } from 'cc';
 import type { HeroDefinition } from '../../model/config/PrototypeConfig';
 import { HeroProgress, heroCardState } from '../../model/hero/HeroProgress';
@@ -214,7 +215,10 @@ export class HeroCardView extends Component {
         this.scrollCancelInnerEvents = undefined;
     }
     private readonly onClick = (): void => {
-        if (Date.now() >= this.ignoreClicksUntil) this.click?.();
+        if (Date.now() >= this.ignoreClicksUntil) {
+            AudioService.playButton();
+            this.click?.();
+        }
     };
     private clearLongPressTimer(): void {
         if (this.longPressTimer === undefined) return;

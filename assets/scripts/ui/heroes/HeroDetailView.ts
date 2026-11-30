@@ -3,6 +3,7 @@ import { GameTables } from '../../model/config/GameTables';
 import { _decorator, Button, Color, Component, isValid, Label, ProgressBar, Sprite, sp } from 'cc';
 import type { HeroDefinition } from '../../model/config/PrototypeConfig';
 import { HeroProgress, heroStats, heroGrowth, heroCardState, upgradeCost, unlockCost } from '../../model/hero/HeroProgress';
+import { AudioService } from '../../audio/AudioService';
 
 const ENABLED_COLOR = new Color(255, 255, 255, 255);
 const DISABLED_COLOR = new Color(145, 145, 145, 255);
@@ -19,8 +20,9 @@ export class HeroDetailView extends Component {
         for (const [path, click] of [['bg/btn_close', close], ['bg/btn_upgrade', upgrade]] as const) {
             const node = this.node.getChildByPath(path);
             if (!node?.getComponent(Button)) throw new Error(`HeroDetail requires ${path}`);
-            node.on(Button.EventType.CLICK, click);
-            this.listeners.push(() => { if (isValid(node, true)) node.off(Button.EventType.CLICK, click); });
+            const withSound = (): void => { AudioService.playButton(); click(); };
+            node.on(Button.EventType.CLICK, withSound);
+            this.listeners.push(() => { if (isValid(node, true)) node.off(Button.EventType.CLICK, withSound); });
         }
     }
     render(hero: HeroDefinition, entry: HeroProgress, coins: number, message: string): void {

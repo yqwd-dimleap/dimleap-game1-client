@@ -15,13 +15,16 @@ export class PlayerSettingsController {
     private entries = new Map<Page, Entry>();
     private disposed = false;
     private readonly profileOff: () => void;
-    constructor(private app: GameApp, private modals: ModalPresenter, private report: (message: string) => void,
-        private waiting: (visible: boolean) => void = () => {}) {
+    private readonly settingsOff: () => void;
+    constructor(private app: GameApp, private modals: ModalPresenter, private report: (message: string) => void) {
         this.profileOff = app.events.on('profile:changed', profile => {
             const entry = this.entries.get('SetUpView'), view = entry?.node?.getComponent(SetUpView);
             if (entry && view) void view.renderPlayer(profile, entry.scope).catch(error => {
                 if (!entry.closed) this.report(`头像加载失败：${String(error)}`);
             });
+        });
+        this.settingsOff = app.events.on('settings:changed', settings => {
+            this.entries.get('SetUpView')?.node?.getComponent(SetUpView)?.renderAudio(settings);
         });
     }
     open(): void { void this.openPage('SetUpView'); }
@@ -30,19 +33,20 @@ export class PlayerSettingsController {
         const entry: Entry = { scope: this.app.res.createScope(`player-settings:${page}`), closed: false };
         this.entries.set(page, entry);
         const close = (): void => { if (entry.node) this.modals.close(entry.node); };
-        const waiting = !this.app.res.isBundleLoaded(BUNDLES.settings);
-        if (waiting) this.waiting(true);
         try {
-            this.report('正在加载设置页面…');
+            this.report('');
             const prefab = await entry.scope.load(BUNDLES.settings, `prefabs/settings/${page}`, Prefab);
             if (this.disposed || entry.closed || parent?.closed) { this.release(page, entry); return; }
-            this.report('');
             const node = entry.node = instantiate(prefab), profile = this.app.profile;
             if (page === 'SetUpView') {
                 const view = node.getComponent(SetUpView);
                 if (!view) throw new Error('SetUpView requires SetUpView component');
                 view.initialize(close, () => { void this.openPage('AvatarSetUpView', entry); },
-                    () => { void this.openPage('NickNameModifyView', entry); }, this.app.res.remoteVersion.activeVersion);
+                    () => { void this.openPage('NickNameModifyView', entry); }, this.app.res.remoteVersion.activeVersion, {
+                        settings: this.app.player,
+                        setMusic: enabled => { this.app.setMusicEnabled(enabled); },
+                        setEffects: enabled => { this.app.setEffectsEnabled(enabled); },
+                    });
                 void view.renderPlayer(profile, entry.scope).catch(error => { if (!entry.closed) this.report(`头像加载失败：${String(error)}`); });
             } else if (page === 'AvatarSetUpView') {
                 const view = node.getComponent(AvatarSetUpView);
@@ -68,8 +72,6 @@ export class PlayerSettingsController {
             const report = !this.disposed && !entry.closed && !parent?.closed;
             this.release(page, entry);
             if (report) this.report(`设置页面加载失败，可再次点击重试：${String(error)}`);
-        } finally {
-            if (waiting) this.waiting(false);
         }
     }
     private release(page: Page, entry: Entry): void {
@@ -81,7 +83,7 @@ export class PlayerSettingsController {
     }
     dispose(): void {
         if (this.disposed) return;
-        this.disposed = true; this.profileOff();
+        this.disposed = true; this.profileOff(); this.settingsOff();
         const root = this.entries.get('SetUpView');
         if (root?.node && isValid(root.node, true)) this.modals.close(root.node);
         for (const [page, entry] of this.entries) this.release(page, entry);

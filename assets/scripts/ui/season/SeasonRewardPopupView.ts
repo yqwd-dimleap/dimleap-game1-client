@@ -2,6 +2,7 @@ import { _decorator, Button, Component, instantiate, isValid, Label, Prefab, Scr
 import { GameTables } from '../../model/config/GameTables';
 import { RankingRewardItemView } from './RankingRewardItemView';
 import type { RankingRewardAssets } from './RankingRewardTypes';
+import { AudioService } from '../../audio/AudioService';
 
 export interface SeasonRewardPopupAssets extends RankingRewardAssets {
     item: Prefab;
@@ -11,6 +12,7 @@ export interface SeasonRewardPopupAssets extends RankingRewardAssets {
 @_decorator.ccclass('SeasonRewardPopupView')
 export class SeasonRewardPopupView extends Component {
     private close?: () => void;
+    private closeClick?: () => void;
     private rewardsRendered = false;
 
     initialize(close: () => void): void {
@@ -18,7 +20,11 @@ export class SeasonRewardPopupView extends Component {
         this.close = close;
         const button = this.node.getChildByPath('bg/btn_close')?.getComponent(Button);
         if (!button) throw new Error('SeasonRewardPopup requires bg/btn_close');
-        button.node.on(Button.EventType.CLICK, close);
+        this.closeClick = () => {
+            AudioService.playButton();
+            close();
+        };
+        button.node.on(Button.EventType.CLICK, this.closeClick);
     }
 
     render(assets: SeasonRewardPopupAssets): void {
@@ -58,8 +64,9 @@ export class SeasonRewardPopupView extends Component {
 
     dispose(): void {
         const button = isValid(this.node, true) ? this.node.getChildByPath('bg/btn_close')?.getComponent(Button) : null;
-        if (button && this.close) button.node.off(Button.EventType.CLICK, this.close);
+        if (button && this.closeClick) button.node.off(Button.EventType.CLICK, this.closeClick);
         this.close = undefined;
+        this.closeClick = undefined;
     }
 
     onDestroy(): void {

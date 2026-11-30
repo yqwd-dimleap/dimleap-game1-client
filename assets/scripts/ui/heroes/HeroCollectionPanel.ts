@@ -9,6 +9,7 @@ import { HeroLevelUpDetailView } from './HeroLevelUpDetailView';
 import { HeroSelectView } from './HeroSelectView';
 import type { ModalPresenter } from '../common/ModalHost';
 import { ToastService } from '../common/ToastService';
+import { AudioService } from '../../audio/AudioService';
 
 export interface HeroOverlayPrefabs {
     select: Prefab;
@@ -102,7 +103,10 @@ export class HeroCollectionPanel {
             this.slots.push({ node: card, card: view });
             const click = (): void => {
                 const id = this.store.snapshot().lineup[i];
-                if (id) this.open(id, slot);
+                if (id) {
+                    AudioService.playButton();
+                    this.open(id, slot);
+                }
             };
             slot.on(Button.EventType.CLICK, click);
             this.listeners.push(() => { if (isValid(slot, true)) slot.off(Button.EventType.CLICK, click); });

@@ -1,14 +1,15 @@
 import { _decorator, EditBox, Label } from 'cc';
 import { UIBase } from '../UIBase';
-import { parsePlayerNickname } from '../../model/player/PlayerNickname';
+import { NICKNAME_MAX_LENGTH, NICKNAME_RULE_HINT, parsePlayerNickname } from '../../model/player/PlayerNickname';
 
 @_decorator.ccclass('NickNameModifyView')
 export class NickNameModifyView extends UIBase {
     initialize(nickname: string, close: () => void, confirm: (nickname: string) => Promise<boolean>): void {
         this.bindUI();
         const input = this.ui.at('bg/EditBox', EditBox), hint = this.ui.at('bg/Label', Label);
-        const instruction = hint.string;
-        input.maxLength = 12; input.string = nickname;
+        const instruction = NICKNAME_RULE_HINT;
+        hint.string = instruction;
+        input.maxLength = NICKNAME_MAX_LENGTH; input.string = nickname;
         const reset = (): void => { hint.string = instruction; };
         const inputNode = input.node;
         inputNode.on(EditBox.EventType.TEXT_CHANGED, reset);

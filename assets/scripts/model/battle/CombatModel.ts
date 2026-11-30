@@ -10,6 +10,8 @@ import { CombatSpatial } from './CombatSpatial';
 export interface UnitState extends Point {
     id: number; team: Team; hero: HeroId; hp: number; maxHp: number; cooldown: number; level?: number;
     action?: 'idle' | 'walk' | 'attack'; facingX?: number; facingY?: number; attackSerial?: number; attackUntil?: number;
+    /** The attack clip has ended and this unit remains in idle until this model time. */
+    attackRecoveryUntil?: number;
     targetId?: number;
 }
 export interface AttackEvent {
@@ -99,7 +101,8 @@ export class CombatModel {
                 }, enemies, this.bounds, this.obstacles);
                 this.units.push({ ...spawn, id: this.units.length + 1, team: token.team, hero: token.hero,
                     level: token.level ?? 1, hp: hero.hp, maxHp: hero.hp, cooldown: (i % 3) * 0.06,
-                    action: 'walk', facingX: token.team === 0 ? 1 : -1, facingY: 0, attackSerial: 0, attackUntil: 0 });
+                    action: 'walk', facingX: token.team === 0 ? 1 : -1, facingY: 0, attackSerial: 0,
+                    attackUntil: 0, attackRecoveryUntil: 0 });
             }
         }
         this.rebuildIndex(this.units);
@@ -264,11 +267,13 @@ export class CombatModel {
                     const offset = (unit.id % 3 - 1) * Math.min(12, hero.range * .15);
                     engagementGoal(unit, target, hero.range, approach.side, offset, hero.speed * dt, this.bounds, this.goalPoint(unit.id));
                 }
-            } else if (unit.cooldown <= (hero.attackTier === 1 ? 1e-8 : 0)) {
+            } else if (unit.cooldown <= (hero.attackTier === 1 ? 1e-8 : 0) &&
+                (unit.attackRecoveryUntil ?? 0) <= this.elapsed + 1e-8) {
                 const timing = attackTiming(unit.hero, hero.attackTier, hero.attackRate, hero.attackWait);
                 unit.cooldown = timing.cooldown;
                 unit.facingX = Math.sign(target.x - unit.x) || -approach.side; unit.facingY = 0;
                 unit.action = 'attack'; unit.attackUntil = this.elapsed + timing.duration;
+                unit.attackRecoveryUntil = unit.attackUntil + timing.recovery;
                 unit.attackSerial = ++this.attackSerial;
                 const event: AttackEvent = { from: { x: unit.x, y: unit.y }, to: { x: target.x, y: target.y },
                     team: unit.team, splash: hero.splash, damage: hero.damage, phase: 'attack', id: unit.attackSerial,

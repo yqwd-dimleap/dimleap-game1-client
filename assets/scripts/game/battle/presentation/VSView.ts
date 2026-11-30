@@ -2,10 +2,12 @@ import { _decorator, Component, isValid, SpriteFrame, sp } from 'cc';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
 import { BattleMatch, MATCH_TIMING } from '../../../model/battle/BattleMatch';
 import { PlayerBadgeView } from './PlayerBadgeView';
+import { AudioService } from '../../../audio/AudioService';
 @_decorator.ccclass('VSView')
 export class VSView extends Component {
     private cancel?: () => void;
     async play(match: BattleMatch, avatars: SpriteFrame[], data: sp.SkeletonData): Promise<void> {
+        AudioService.play('turnStart', .58, 0);
         // VS backgrounds are authored on the prefab; only player badges are data-driven.
         const ui = new ViewNodes(this.node);
         ui.at('BluePlayer2', PlayerBadgeView).render(match.blue, avatars[match.blue.avatar - 1]);
