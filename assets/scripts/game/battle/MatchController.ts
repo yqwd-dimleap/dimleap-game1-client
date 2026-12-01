@@ -15,7 +15,7 @@ import {
 } from './BattleContent';
 import { TEAM_COLORS } from '../../ui/theme/BattleTheme';
 import { CombatRunner } from './combat/CombatRunner';
-import { BattleSession } from './BattleSession';
+import { BattleSession, MAX_PLAYER_TIMEOUTS, TURN_DURATION_SECONDS } from './BattleSession';
 import type { BattleMode as Mode } from './BattleSession';
 import { DeploymentController } from './deployment/DeploymentController';
 import { ResourceScope } from '../../core/ResourceScope';
@@ -36,8 +36,9 @@ import { BattleSeries, livesBeforeRound, ROUND_SETTLEMENT_DELAY } from '../../mo
 import { UnitView } from './presentation/UnitView';
 import { BattleCamera } from './camera/BattleCamera';
 import { SlingshotView } from './presentation/SlingshotView';
-import { GameApp } from '../GameApp';
+import { GameApp, type FinishMatchResult } from '../GameApp';
 import { SceneFlow } from '../SceneFlow';
+import { canUseRewardedAd } from '../../sdk/Platform';
 import { loadPlayerAvatars } from '../../ui/common/PlayerUIAssets';
 import { HeroCardFrameIndex, loadHeroCardFrame } from '../../ui/heroes/HeroCardFrame';
 import { StartupTrace } from '../../core/StartupTrace';
@@ -58,6 +59,7 @@ import { DEBUG } from 'cc/env';
 import { GM_VISIBLE } from '../../core/Gm';
 import { AudioService } from '../../audio/AudioService';
 import { AUDIO_CLIPS } from '../../audio/AudioCatalog';
+import { ToastService } from '../../ui/common/ToastService';
 const { ccclass } = _decorator;
 interface Effect extends AttackEvent { life: number }
 
@@ -91,6 +93,9 @@ export class MatchController extends Component {
             this.hud.showCannotTurn(team);
         }, hideCannotTurn: () => this.hud.hideCannotTurn(),
         shotSettled: bonuses => { if (this.tutorialStage === 'shoot' && bonuses[0] > 0) this.finishTutorialGuide(); },
+        turnCountdown: (team, remaining, total) => this.hud.countdown(team, remaining, total),
+        hideTurnCountdown: () => this.hud.hideCountdown(),
+        onPlayerTimeout: () => this.handlePlayerTimeout(),
     });
     private static tuningStore?: BattleTuningStore;
     private resources?: ResourceScope;
@@ -400,6 +405,7 @@ export class MatchController extends Component {
                     aim: (dx: number, dy: number) => this.aim(dx, dy), clearAim: () => this.clearAim(),
                     shoot: (dx: number, dy: number) => this.release(dx, dy),
                     select: (hero: HeroId) => this.selectHero(hero),
+                    expireTurn: () => { this.session.turnRemaining = 0; },
                     forceWin: (team: Team) => this.forceRoundWinner(team),
                     returnHome: () => { void this.returnHome(); },
                 };
@@ -484,6 +490,7 @@ export class MatchController extends Component {
         if (!preserveSeries) {
             this.series.reset(tutorialBattle ? 0 : Math.random() < .5 ? 0 : 1);
             this.seriesFinalized = false;
+            this.session.playerTimeouts = 0;
         }
         const startingTeam = this.series.startingTeam;
         this.revision++; this.throwInput?.cancel(); this.camera?.frame('overview', 0);
@@ -898,6 +905,7 @@ export class MatchController extends Component {
         this.seriesFinalized = true;
         const winner = resolution.seriesWinner!;
         const app = GameApp.instance;
+        const battleTicket = app.battleStart?.ticket;
         const reward = await app.finishMatch(winner);
         if (!isValid(this, true) || this.leaving) return;
         AudioService.stopMusic();
@@ -908,9 +916,11 @@ export class MatchController extends Component {
             this.tutorialStage = 'done';
             this.tutorialGuide?.hideGuide();
         }
-        const detail = `系列赛 ${resolution.score[0]} : ${resolution.score[1]}\n剩余兵量 ${summary.count[0]} : ${summary.count[1]}\n${reward.ok
-            ? `金币 +${reward.coins} · 星数 ${reward.starsDelta >= 0 ? '+' : ''}${reward.starsDelta} · 军功 +${reward.merit}`
-            : reward.message}`;
+        const formatDetail = (value: FinishMatchResult): string =>
+            `系列赛 ${resolution.score[0]} : ${resolution.score[1]}\n剩余兵量 ${summary.count[0]} : ${summary.count[1]}\n${value.ok
+                ? `金币 +${value.coins} · 星数 ${value.starsDelta >= 0 ? '+' : ''}${value.starsDelta} · 军功 +${value.merit}`
+                : value.message}`;
+        const detail = formatDetail(reward);
         let settlementReady = false;
         try {
             const resources = this.resources;
@@ -918,7 +928,15 @@ export class MatchController extends Component {
             const settlement = this.settlement;
             if (!isValid(this, true) || this.leaving) return;
             if (settlement) {
-                settlement.show(winner, detail, app.profile, resources, () => { void this.returnHome(); }, reward);
+                const doubleActions = battleTicket && canUseRewardedAd(app.platform.kind) ? {
+                    showAd: () => app.showRewardedAd(),
+                    claim: async () => {
+                        const doubled = await app.doubleBattleReward(battleTicket);
+                        return { reward: doubled, detail: formatDetail(doubled) };
+                    },
+                } : undefined;
+                settlement.show(winner, detail, app.profile, resources,
+                    () => { void this.returnHome(); }, reward, doubleActions);
                 settlementReady = true;
             }
         } catch (error) {
@@ -998,8 +1016,33 @@ export class MatchController extends Component {
     private refreshHud(): void {
         const deploying = ['overview', 'selecting', 'framing', 'ready', 'settling', 'ai'].includes(this.session.phase);
         this.hud.turn(this.session.turn, deploying);
+        if (this.session.phase === 'selecting' || this.session.phase === 'framing' || this.session.phase === 'ready' ||
+            this.session.phase === 'cannot-turn' ||
+            (this.session.turn === 1 && this.session.phase === 'ai')) {
+            this.hud.countdown(this.session.turn, this.session.turnRemaining, TURN_DURATION_SECONDS);
+        } else {
+            this.hud.hideCountdown();
+        }
         this.hand?.refresh(this.session.hand, this.levels, this.session.budget.remaining[0],
             this.session.turn === 0 && this.session.phase === 'selecting', deploying);
+    }
+    private handlePlayerTimeout(): boolean {
+        this.session.playerTimeouts++;
+        if (this.session.playerTimeouts < MAX_PLAYER_TIMEOUTS) return false;
+        this.seriesFinalized = true;
+        this.session.phase = 'result';
+        this.hud.hideCountdown();
+        if (this.hand) this.hand.node.active = false;
+        this.throwInput?.cancel();
+        this.paused = true;
+        PhysicsSystem2D.instance.enable = false;
+        this.syncVisualSpeed(true);
+        void this.escapeBattle();
+        return true;
+    }
+    private async escapeBattle(): Promise<void> {
+        if (this.leaving) return;
+        await this.returnHome('战斗已结束');
     }
 
     getSnapshot(): object {
@@ -1008,6 +1051,7 @@ export class MatchController extends Component {
             series: { round: this.series.currentRound, startingTeam: this.series.startingTeam, score: this.series.score, lives: this.series.lives, complete: this.series.complete, winner: this.series.winner },
             used: this.session.budget.used.map(h => h.slice()), actionPoints: this.session.budget.remaining.slice(),
             actionPointLimits: this.session.budget.maximum.slice(), lineup: this.session.budget.lineups, pending: this.session.pending?.snapshot() ?? null,
+            turnRemaining: this.session.turnRemaining, playerTimeouts: this.session.playerTimeouts, maxPlayerTimeouts: MAX_PLAYER_TIMEOUTS,
             tokens: this.deployment().map(t => ({
                 ...t,
                 bonus: bonusAt(t, this.session.zones, RULES.tokenRadius, RULES.zoneContactDepth)
@@ -1023,7 +1067,7 @@ export class MatchController extends Component {
         };
     }
 
-    private async returnHome(): Promise<void> {
+    private async returnHome(message?: string): Promise<void> {
         if (this.leaving) return;
         this.leaving = true; this.paused = true; this.throwInput?.cancel();
         PhysicsSystem2D.instance.enable = false;
@@ -1036,6 +1080,7 @@ export class MatchController extends Component {
             await SceneFlow.instance.enter('home', () => { });
             GameApp.instance.abandonBattle();
             AudioService.playMusic(AUDIO_CLIPS.musicMenu);
+            if (message) ToastService.show(message);
         }
         catch (error) {
             if (!this.isValid) return;

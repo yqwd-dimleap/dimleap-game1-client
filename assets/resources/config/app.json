@@ -4,7 +4,8 @@
   "apiBaseUrl": "https://api.0ygame.cn/api/v1",
   "devApiBaseUrl": "http://192.168.3.152:3000/api/v1",
   "remoteBaseUrl": { "web": "https://0ygame.cn", "wx": "https://gameweb.0ygame.cn", "tt": "https://gameweb.0ygame.cn" },
-  "remoteVersion": "1.2.0",
+  "remoteVersion": "1.3.4",
+  "douyinRewardedAdUnitId": "3c5ctf35m5b2p20k2q",
   "bundles": {
     "ui_bundle": { "delivery": "subpackage", "priority": 6, "dependencies": [] },
     "settings_ui": { "delivery": "remote", "priority": 4, "dependencies": ["ui_bundle"] },

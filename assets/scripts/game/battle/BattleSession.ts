@@ -8,6 +8,8 @@ import type { TokenBody } from './physics/TokenBody';
 
 export type BattlePhase = 'loading' | 'building' | 'overview' | 'selecting' | 'framing' | 'ready' | 'settling' | 'ai' | 'cannot-turn' | 'transition' | 'combat' | 'finishing' | 'result';
 export type BattleMode = 'lab' | 'battle';
+export const TURN_DURATION_SECONDS = 30;
+export const MAX_PLAYER_TIMEOUTS = 3;
 /** Per-scene state shared by the deployment coordinator, combat runner and presentation adapter. */
 export class BattleSession {
     phase: BattlePhase = 'loading';
@@ -26,5 +28,7 @@ export class BattleSession {
     lastBotPlan: Shot | null = null;
     lastShot: Shot | null = null;
     shotDeadline = RULES.maxShotSeconds;
+    turnRemaining = TURN_DURATION_SECONDS;
+    playerTimeouts = 0;
     latestOutcome = '';
 }

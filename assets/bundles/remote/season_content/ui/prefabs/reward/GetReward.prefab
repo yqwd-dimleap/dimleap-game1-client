@@ -374,7 +374,7 @@
     },
     "_lpos": {
       "__type__": "cc.Vec3",
-      "x": 160,
+      "x": 0,
       "y": -440,
       "z": 0
     },
@@ -720,7 +720,7 @@
         "__id__": 35
       }
     ],
-    "_active": true,
+    "_active": false,
     "_components": [
       {
         "__id__": 41

@@ -91,3 +91,37 @@ export interface CloudSidebarClaim extends CloudSidebarState {
     duplicate: boolean;
     coins: number;
 }
+
+export type CloudWheelDrawMode = 'paid' | 'free';
+export interface CloudWheelState {
+    date: string;
+    groupId: number;
+    groupName: string;
+    leftTimes: number;
+    freeAvailable: boolean;
+    nextResetAt: string;
+}
+export interface CloudWheelReward {
+    wheelItemId: number;
+    slot: number;
+    itemId: number;
+    itemName: string;
+    itemNum: number;
+    tier: number;
+    tierName: string;
+}
+export interface CloudWheelHero {
+    key: string;
+    level: number;
+    shards: number;
+    unlocked: boolean;
+}
+export interface CloudWheelDraw extends CloudWheelState {
+    requestId: string;
+    duplicate: boolean;
+    mode: CloudWheelDrawMode;
+    cost: number;
+    coins: number;
+    reward: CloudWheelReward;
+    hero: CloudWheelHero | null;
+}

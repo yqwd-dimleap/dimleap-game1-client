@@ -29,6 +29,15 @@ export interface Platform {
 export interface SidebarPlatform extends Platform {
     openSidebar(): Promise<void>;
 }
+export interface RewardedVideoAd {
+    load?(): Promise<void>;
+    show(): Promise<void>;
+    onClose(callback: (result?: { isEnded?: boolean }) => void): void;
+    offClose?(callback: (result?: { isEnded?: boolean }) => void): void;
+}
+export interface RewardedAdPlatform extends Platform {
+    showRewardedAd(adUnitId: string): Promise<boolean>;
+}
 export interface MiniGameHost {
     login(options: PlatformLoginOptions & {
         success: (result: { code?: string; anonymousCode?: string; isLogin?: boolean }) => void;
@@ -40,6 +49,7 @@ export interface MiniGameHost {
     navigateToScene?(options: { scene: string; success: () => void; fail: (error: unknown) => void }): void;
     onShow?(callback: (options: { scene?: string }) => void): void;
     offShow?(callback: (options: { scene?: string }) => void): void;
+    createRewardedVideoAd?(options: { adUnitId: string }): RewardedVideoAd;
 }
 const LOGIN_TIMEOUT_MS = 20000;
 
@@ -105,5 +115,14 @@ export function isSidebarPlatform(platform: Platform): platform is SidebarPlatfo
 }
 
 export function canUseSidebarEntry(kind: PlatformKind): boolean {
+    return kind === 'web' || kind === 'tt';
+}
+
+export function isRewardedAdPlatform(platform: Platform): platform is RewardedAdPlatform {
+    return (platform.kind === 'tt' || platform.kind === 'web') &&
+        typeof (platform as Partial<RewardedAdPlatform>).showRewardedAd === 'function';
+}
+
+export function canUseRewardedAd(kind: PlatformKind): boolean {
     return kind === 'web' || kind === 'tt';
 }

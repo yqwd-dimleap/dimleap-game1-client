@@ -3,6 +3,7 @@ import { GameTables } from '../../model/config/GameTables';
 import type { SeasonState } from '../../model/season/SeasonState';
 import { HOME_READY_EVENT, LOBBY_VISIBLE_EVENT } from '../../game/StartupFlow';
 import { LoadingPanel } from '../loading/LoadingPanel';
+import { MODAL_VISIBILITY_EVENT } from '../common/ModalHost';
 import { MeritProgressBarView } from '../season/MeritProgressBarView';
 import type { MeritProgressActions } from '../season/MeritProgressBarView';
 import { UIBase } from '../UIBase';
@@ -15,12 +16,15 @@ export class MiddleNavView extends UIBase {
     private meritValue?: Label;
     private video?: VideoPlayer;
     private lobbyVisible = false;
+    private modalVisible = false;
     onLoad(): void {
         (game as any).on(HOME_READY_EVENT, this.onHomeReady, this);
         (game as any).on(LOBBY_VISIBLE_EVENT, this.onLobbyVisible, this);
+        (game as any).on(MODAL_VISIBILITY_EVENT, this.onModalVisibility, this);
         this.own(() => {
             (game as any).off(HOME_READY_EVENT, this.onHomeReady, this);
             (game as any).off(LOBBY_VISIBLE_EVENT, this.onLobbyVisible, this);
+            (game as any).off(MODAL_VISIBILITY_EVENT, this.onModalVisibility, this);
         });
     }
     initialize(enterBattle: () => void, openSeason?: () => void, rewardActions: MeritProgressActions = {}): void {
@@ -39,7 +43,7 @@ export class MiddleNavView extends UIBase {
     setEnabled(enabled: boolean): void { this.battle.interactable = enabled; }
     showVideo(): void {
         const player = this.video;
-        if (!this.lobbyVisible || !player?.isValid || !this.node.activeInHierarchy) return;
+        if (!this.lobbyVisible || this.modalVisible || !player?.isValid || !this.node.activeInHierarchy) return;
         player.node.active = true;
         player.play();
     }
@@ -69,5 +73,10 @@ export class MiddleNavView extends UIBase {
     private onLobbyVisible(): void {
         this.lobbyVisible = true;
         this.showVideo();
+    }
+    private onModalVisibility(visible: boolean): void {
+        this.modalVisible = visible;
+        if (visible) this.hideVideo();
+        else this.showVideo();
     }
 }

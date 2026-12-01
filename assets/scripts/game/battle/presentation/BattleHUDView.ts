@@ -1,4 +1,4 @@
-import { _decorator, Button, Component, Label, Node, isValid, sp } from 'cc';
+import { _decorator, Button, Component, Label, Node, ProgressBar, isValid, sp } from 'cc';
 import { GM_VISIBLE } from '../../../core/Gm';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
 import type { BattleMatch } from '../../../model/battle/BattleMatch';
@@ -24,6 +24,12 @@ export class BattleHUDView extends Component {
     private readonly chooseBlueWin = (): void => this.forceWinner?.(0);
     private onPause?: () => void;
     private pauseNode?: Node;
+    private blueCd?: Node;
+    private redCd?: Node;
+    private blueCdBar?: ProgressBar;
+    private redCdBar?: ProgressBar;
+    private blueCdLabel?: Label;
+    private redCdLabel?: Label;
     get introReady(): boolean { return !this.introRunning; }
     private get nodes(): ViewNodes { return this.ui ?? (this.ui = new ViewNodes(this.node)); }
     initialize(match: BattleMatch, onPause: () => void, forceWinner?: (winner: Team) => void, allowPause = true): void {
@@ -41,6 +47,12 @@ export class BattleHUDView extends Component {
         this.nodes.at('battle_info/BluePlayerName', Label).string = match.blue.nickname;
         this.nodes.at('battle_info/RedPlayerName', Label).string = match.red.nickname;
         this.redWinNode = this.nodes.path('btn_red_win'); this.blueWinNode = this.nodes.path('btn_blue_win');
+        this.blueCd = this.nodes.path('blue_cd'); this.redCd = this.nodes.path('red_cd');
+        this.blueCdBar = this.nodes.at('blue_cd/ProgressBar', ProgressBar);
+        this.redCdBar = this.nodes.at('red_cd/ProgressBar', ProgressBar);
+        this.blueCdLabel = this.nodes.at('blue_cd/ProgressBar/cd', Label);
+        this.redCdLabel = this.nodes.at('red_cd/ProgressBar/cd', Label);
+        this.hideCountdown();
         // 强制胜负只是 GM 工具，总开关关闭时整颗节点隐藏，避免误触。
         this.redWinNode.active = GM_VISIBLE; this.blueWinNode.active = GM_VISIBLE;
         if (GM_VISIBLE) {
@@ -74,6 +86,20 @@ export class BattleHUDView extends Component {
         if (this.pendingTurn) { this.pendingTurn = { team, deploying }; return; }
         this.presentTurn(team, deploying);
     }
+    countdown(team: Team, remaining: number, total: number): void {
+        if (!this.blueCd || !this.redCd) return;
+        this.blueCd.active = team === 0;
+        this.redCd.active = team === 1;
+        const bar = team === 0 ? this.blueCdBar : this.redCdBar;
+        const label = team === 0 ? this.blueCdLabel : this.redCdLabel;
+        const seconds = Math.max(0, Math.ceil(remaining));
+        if (bar) bar.progress = total > 0 ? Math.max(0, Math.min(1, remaining / total)) : 0;
+        if (label) label.string = `${seconds}s`;
+    }
+    hideCountdown(): void {
+        if (this.blueCd?.isValid) this.blueCd.active = false;
+        if (this.redCd?.isValid) this.redCd.active = false;
+    }
     private presentTurn(team: Team, deploying: boolean, sequence = 0): void {
         const key = `${team}:${deploying}`; if (this.turnKey === key) return; this.turnKey = key;
         this.hideCannotTurn();
@@ -106,6 +132,7 @@ export class BattleHUDView extends Component {
         this.sequenceRequest++;
         this.introRunning = false;
         this.pendingTurn = undefined;
+        this.hideCountdown();
         if (immediate) this.stopSpine(this.roundTurnBanner);
         else this.hideRoundTurnSpine();
     }
@@ -128,6 +155,9 @@ export class BattleHUDView extends Component {
         if (isValid(this.blueWinNode, true)) this.blueWinNode!.off(Button.EventType.CLICK, this.chooseBlueWin);
         this.onPause = undefined; this.pauseNode = undefined;
         this.forceWinner = undefined; this.redWinNode = undefined; this.blueWinNode = undefined;
+        this.blueCd = this.redCd = undefined;
+        this.blueCdBar = this.redCdBar = undefined;
+        this.blueCdLabel = this.redCdLabel = undefined;
     }
     onDestroy(): void { this.dispose(); }
 

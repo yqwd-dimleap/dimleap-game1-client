@@ -3,6 +3,7 @@ import { HEROES, RULES, bonusAt, isDeployableHero } from '../../../model/config/
 import type { HeroId, Point, Team } from '../../../model/battle/types';
 import { insideArena, settledTokenPosition, shotWaitLimit, dragFromShot, Shot } from '../../../model/battle/ThrowMath';
 import { aimStage } from '../../../model/battle/BattleFraming';
+import { TURN_DURATION_SECONDS } from '../BattleSession';
 import type { BattleSession } from '../BattleSession';
 import type { TokenBody } from '../physics/TokenBody';
 import { DEBUG } from 'cc/env';
@@ -30,6 +31,9 @@ export interface DeploymentPorts {
     hideCannotTurn(): void;
     introReady(): boolean;
     shotSettled(bonuses: readonly [number, number]): void;
+    turnCountdown(team: Team, remaining: number, total: number): void;
+    hideTurnCountdown(): void;
+    onPlayerTimeout(): boolean;
     snapshot(): object;
 }
 /** Per-base bonus settlement and whole-shot turn switching, independent of scene assembly. */
@@ -38,6 +42,7 @@ export class DeploymentController {
     constructor(private state: BattleSession, private ports: DeploymentPorts) {}
     update(dt: number): boolean {
         if (this.state.phase !== 'settling') this.resting.clear();
+        if (this.updateTurnClock(dt)) return true;
         if (this.state.phase === 'overview') {
             this.state.timer += dt;
             if (this.ports.introReady()) this.ports.prepareTurn();
@@ -92,10 +97,53 @@ export class DeploymentController {
         }
         return this.state.phase !== 'combat' && this.state.phase !== 'finishing';
     }
+    private updateTurnClock(dt: number): boolean {
+        if (!this.isTimedTurnPhase()) {
+            this.ports.hideTurnCountdown();
+            return false;
+        }
+        this.ports.turnCountdown(this.state.turn, this.state.turnRemaining, TURN_DURATION_SECONDS);
+        if (!this.ports.introReady()) return false;
+        this.state.turnRemaining = Math.max(0, this.state.turnRemaining - dt);
+        this.ports.turnCountdown(this.state.turn, this.state.turnRemaining, TURN_DURATION_SECONDS);
+        if (this.state.turnRemaining > 0) return false;
+        return this.handleTurnTimeout();
+    }
+    private isTimedTurnPhase(): boolean {
+        if (this.state.turn === 0)
+            return this.state.phase === 'selecting' || this.state.phase === 'framing' || this.state.phase === 'ready';
+        return this.state.phase === 'framing' || this.state.phase === 'ai';
+    }
+    private handleTurnTimeout(): boolean {
+        if (this.state.turn === 0) {
+            this.ports.cancelInput(); this.ports.clearAim();
+            if (this.ports.onPlayerTimeout()) return true;
+            this.discardPending();
+            this.state.turn = 1;
+            this.prepareTurn();
+            return true;
+        }
+        // Red is always an AI turn. At the deadline, execute its prepared action
+        // instead of leaving the series idle waiting for a human response.
+        if (this.state.lastBotPlan && this.state.pending) {
+            this.ports.clearAim(false);
+            this.fire(this.state.lastBotPlan);
+            return true;
+        }
+        this.discardPending();
+        this.state.turn = 0;
+        this.prepareTurn();
+        return true;
+    }
+    private discardPending(): void {
+        const pending = this.state.pending;
+        this.state.pending = null;
+        if (pending?.node?.isValid) pending.node.destroy();
+    }
     prepareTurn(): void {
         this.ports.clearAim(); this.ports.hideCannotTurn();
         this.state.selected = null; this.state.pending = null; this.state.lastBotPlan = null;
-        this.state.quiet = 0; this.state.timer = 0;
+        this.state.quiet = 0; this.state.timer = 0; this.state.turnRemaining = TURN_DURATION_SECONDS;
         if (this.state.mode === 'lab' && this.state.tokens.length >= RULES.labTokenLimit) {
             this.state.phase = 'result'; this.ports.label('status', '试验场已满，点击重置继续'); this.ports.refreshHud(); return;
         }

@@ -1,5 +1,7 @@
-import { _decorator, Button, Component, isValid, Node, UITransform, Vec3, Widget } from 'cc';
+import { _decorator, Button, Component, game, isValid, Node, UITransform, Vec3, Widget } from 'cc';
 import { AudioService } from '../../audio/AudioService';
+
+export const MODAL_VISIBILITY_EVENT = 'rune:modal-visibility';
 
 export interface ModalOptions {
     /** Visible panel bounds, independent of an authored root's content size. */
@@ -21,6 +23,7 @@ export class ModalHost extends Component implements ModalPresenter {
     private backdrop?: Node;
     private content?: Node;
     private initialized = false;
+    private visible = false;
     private readonly outside = (): void => {
         const top = this.entries[this.entries.length - 1];
         if (top) {
@@ -49,6 +52,7 @@ export class ModalHost extends Component implements ModalPresenter {
         this.node.setSiblingIndex(this.node.parent!.children.length - 1);
         this.node.getComponent(Widget)?.updateAlignment();
         content.active = true; this.layout();
+        this.syncVisibility();
         AudioService.play('popupOpen', .52, 80);
     }
     close(content: Node): void {
@@ -62,6 +66,7 @@ export class ModalHost extends Component implements ModalPresenter {
         const top = this.entries[this.entries.length - 1];
         if (top && isValid(top.content, true)) { top.content.active = true; this.layout(); }
         if (isValid(this.node, true)) this.node.active = !!top;
+        this.syncVisibility();
     }
     private layout(): void {
         const entry = this.entries[this.entries.length - 1];
@@ -86,9 +91,16 @@ export class ModalHost extends Component implements ModalPresenter {
         node.setPosition(clamp(target.x, -host.width / 2 + margin - low.x, host.width / 2 - margin - high.x),
             clamp(target.y, -host.height / 2 + margin - low.y, host.height / 2 - margin - high.y));
     }
+    private syncVisibility(): void {
+        const visible = this.entries.length > 0;
+        if (visible === this.visible) return;
+        this.visible = visible;
+        (game as any).emit(MODAL_VISIBILITY_EVENT, visible);
+    }
     onDestroy(): void {
         if (this.backdrop && isValid(this.backdrop, true)) this.backdrop.off(Button.EventType.CLICK, this.outside);
         if (isValid(this.node, true)) this.node.off(Node.EventType.SIZE_CHANGED, this.layout, this);
         this.entries = []; this.backdrop = undefined; this.content = undefined;
+        this.syncVisibility();
     }
 }

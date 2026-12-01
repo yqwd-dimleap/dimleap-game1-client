@@ -1,7 +1,8 @@
 import { rangedAttack } from '../battle/CombatTiming';
 import type { HeroId } from '../battle/types';
 
-export const GAME_TABLE_NAMES = ['hero_config', 'hero_level_config', 'item_config', 'ai_difficulty_config', 'rank_config', 'season_merit_reward', 'season_ranking_reward'] as const;
+export const GAME_TABLE_NAMES = ['hero_config', 'hero_level_config', 'item_config', 'ai_difficulty_config', 'rank_config',
+    'season_merit_reward', 'season_ranking_reward', 'wheel_reward_config'] as const;
 export type GameTableName = typeof GAME_TABLE_NAMES[number];
 export type TableDocuments = Record<GameTableName, unknown>;
 export interface HeroRow {
@@ -20,6 +21,26 @@ export interface AIRow {
 export interface RankRow { name: string; division_start: number; min_stars: number; max_stars: number; stars_per_division: number; is_repeating: number; repeat_start: number; name_template: string; ai_difficulty_id: number }
 export interface MeritReward { id: number; requiredMerit: number; items: readonly { id: number; amount: number }[] }
 export interface RankingReward { id: number; name: string; minRank: number; maxRank: number; items: readonly { id: number; amount: number }[] }
+export interface WheelRewardRow {
+    wheelGroupId: number;
+    wheelGroupName: string;
+    prizeTier: number;
+    tierName: string;
+    itemId: number;
+    itemName: string;
+    itemNum: number;
+    weight: number;
+    prob: number;
+    pityGuarantee: 0 | 1;
+    slot: number;
+    isBuff: 0 | 1;
+}
+export interface WheelRewardGroup {
+    id: number;
+    name: string;
+    slots: readonly WheelRewardRow[];
+    totalWeight: number;
+}
 /** IDs are the stable bridge between existing saved string IDs and designer-owned numeric IDs. */
 export const HERO_TABLE_IDS: Record<HeroId, number> = { swordsman: 1, archer: 2, cavalry: 3, shield: 4, huopaoche: 5, gongnuche: 6,
     guanyu: 7, zhangfei: 8, simayi: 9, zhugeliang: 10, liubei: 11, caocao: 12, huangzhong: 13, sunquan: 14,
@@ -107,6 +128,7 @@ export class GameTables {
     readonly ranks: Rows<RankRow>;
     readonly milestones: readonly MeritReward[];
     readonly seasonRankingRewards: readonly RankingReward[];
+    readonly wheelGroups: Readonly<Record<number, WheelRewardGroup>>;
     readonly maxHeroLevel: number;
     constructor(documents: TableDocuments) {
         this.heroes = table('hero_config', documents.hero_config, ['hp', 'attack', 'move_speed_px_s', 'attack_range_px'],
@@ -202,6 +224,77 @@ export class GameTables {
             });
         }).sort((a, b) => a.minRank - b.minRank || a.id - b.id));
         if (previousRank !== -1) throw new Error('season_ranking_reward: last rank interval must be unbounded');
+
+        const wheelRows = documents.wheel_reward_config;
+        if (!wheelRows || Array.isArray(wheelRows) || typeof wheelRows !== 'object' || !Object.keys(wheelRows).length)
+            throw new Error('wheel_reward_config: empty or invalid table');
+        const wheelGroups: Record<number, { id: number; name: string; slots: WheelRewardRow[]; totalWeight: number }> = {};
+        for (const [rawId, value] of Object.entries(wheelRows)) {
+            if (!/^[1-9]\d*$/.test(rawId) || !value || Array.isArray(value) || typeof value !== 'object')
+                throw new Error(`wheel_reward_config/${rawId}: invalid record`);
+            const row = value as Record<string, unknown>;
+            const groupId = row.wheel_group_id;
+            const rowId = Number(rawId);
+            if (!Number.isSafeInteger(groupId) || (groupId as number) <= 0 || !Number.isSafeInteger(rowId) || rowId <= 0 ||
+                typeof row.wheel_group_name !== 'string' || !row.wheel_group_name.trim() ||
+                !Number.isSafeInteger(row.prize_tier) || (row.prize_tier as number) <= 0 ||
+                typeof row.tier_name !== 'string' || !row.tier_name.trim() ||
+                !Number.isSafeInteger(row.item_id) || (row.item_id as number) <= 0 ||
+                typeof row.item_name !== 'string' || !row.item_name.trim() ||
+                !Number.isSafeInteger(row.item_num) || (row.item_num as number) <= 0 ||
+                !Number.isSafeInteger(row.weight) || (row.weight as number) <= 0 ||
+                typeof row.prob !== 'number' || !Number.isFinite(row.prob) || row.prob < 0 || row.prob > 1 ||
+                !Number.isSafeInteger(row.slot) || (row.slot as number) < 1 || (row.slot as number) > 8 ||
+                ![0, 1].includes(row.pity_guarantee as number) || ![0, 1].includes(row.is_buff as number) ||
+                typeof row.remark !== 'string')
+                throw new Error(`wheel_reward_config/${rawId}: invalid row`);
+            if (!this.items[row.item_id as number]) throw new Error(`wheel_reward_config/${rawId}: unknown item ${row.item_id}`);
+            const groupIdNumber = groupId as number;
+            const group = wheelGroups[groupIdNumber] ??= {
+                id: groupIdNumber,
+                name: row.wheel_group_name,
+                slots: [],
+                totalWeight: 0,
+            };
+            if (group.name !== row.wheel_group_name) throw new Error(`wheel_reward_config/${rawId}: inconsistent group name`);
+            group.slots.push(Object.freeze({
+                wheelGroupId: groupIdNumber,
+                wheelGroupName: row.wheel_group_name,
+                prizeTier: row.prize_tier as number,
+                tierName: row.tier_name,
+                itemId: row.item_id as number,
+                itemName: row.item_name,
+                itemNum: row.item_num as number,
+                weight: row.weight as number,
+                prob: row.prob as number,
+                pityGuarantee: row.pity_guarantee as 0 | 1,
+                slot: row.slot as number,
+                isBuff: row.is_buff as 0 | 1,
+            }));
+            group.totalWeight += row.weight as number;
+        }
+        const groupIds = Object.keys(wheelGroups).map(Number).sort((a, b) => a - b);
+        if (groupIds.length !== 10) throw new Error(`wheel_reward_config: expected 10 groups, got ${groupIds.length}`);
+        for (const groupId of groupIds) {
+            const group = wheelGroups[groupId]!;
+            group.slots = [...group.slots].sort((a, b) => a.slot - b.slot);
+            if (group.slots.length !== 8 || group.slots.some((row, index) => row.slot !== index + 1))
+                throw new Error(`wheel_reward_config/${groupId}: expected slots 1..8`);
+            const firstPrizes = group.slots.filter(row => row.prizeTier === 1);
+            if (firstPrizes.length !== 1 || firstPrizes[0]!.pityGuarantee !== 1)
+                throw new Error(`wheel_reward_config/${groupId}: expected one pity-guaranteed first prize`);
+        }
+        const frozenGroups: Record<number, WheelRewardGroup> = {};
+        for (const groupId of groupIds) {
+            const group = wheelGroups[groupId]!;
+            frozenGroups[groupId] = Object.freeze({
+                id: group.id,
+                name: group.name,
+                slots: Object.freeze(group.slots),
+                totalWeight: group.totalWeight,
+            });
+        }
+        this.wheelGroups = Object.freeze(frozenGroups);
     }
     hero(id: HeroId): Readonly<HeroRow> { return this.heroes[HERO_TABLE_IDS[id]]; }
     heroPool(row: Readonly<AIRow>): readonly HeroId[] { return parseHeroPool(row.hero_pool); }
@@ -215,4 +308,9 @@ export class GameTables {
         return { id: Number(id), name: row.name_template.replace('{name}', row.name).replace('{n}', String(n)), row, ai: this.ai[row.ai_difficulty_id] };
     }
     rewardText(reward: MeritReward): string { return reward.items.map(item => `${this.items[item.id].name} ×${item.amount}`).join('、'); }
+    wheelGroup(id: number): Readonly<WheelRewardGroup> {
+        const group = this.wheelGroups[id];
+        if (!group) throw new Error(`wheel_reward_config: unknown group ${id}`);
+        return group;
+    }
 }

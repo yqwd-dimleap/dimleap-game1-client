@@ -33,6 +33,11 @@ export class HomeController extends UIBase {
         AudioService.playButton();
         this.settings?.openSidebar();
     };
+    private wheelButton?: Button;
+    private readonly onWheelButtonClick = (): void => {
+        AudioService.playButton();
+        this.settings?.openWheel();
+    };
     private busy = false;
     private matching?: Node;
     private matchResources?: ResourceScope;
@@ -53,7 +58,11 @@ export class HomeController extends UIBase {
         if (!player) throw new Error('HomeView requires PlayerInfo/PlayerInfoView');
         const app = GameApp.instance;
         this.playerInfo = player;
-        this.settings = new PlayerSettingsController(app, modals, message => this.report?.(message));
+        this.settings = new PlayerSettingsController(
+            app, modals, message => this.report?.(message),
+            open => open ? this.middle?.hideVideo() : this.middle?.showVideo(),
+            visible => this.waiting?.(visible),
+        );
         this.rewards = new MeritRewardController(app, modals, message => this.report?.(message),
             () => this.refreshMiddleMerit());
         const sidebarNode = this.node.getChildByName('btn_cebianlan');
@@ -66,6 +75,11 @@ export class HomeController extends UIBase {
                 sidebarNode.on(Button.EventType.CLICK, this.onSidebarButtonClick, this);
             }
         }
+        const wheelButtonNode = this.node.getChildByName('btn_wheelgame');
+        if (!wheelButtonNode) throw new Error('HomeView requires btn_wheelgame');
+        this.wheelButton = wheelButtonNode.getComponent(Button) ?? undefined;
+        if (!this.wheelButton) throw new Error('HomeView btn_wheelgame requires Button');
+        wheelButtonNode.on(Button.EventType.CLICK, this.onWheelButtonClick, this);
         player.initialize(() => this.settings?.open());
         this.profileOff = app.events.on('profile:changed', profile => {
             void player.renderPlayer(profile, resources).catch(error => {
@@ -185,6 +199,10 @@ export class HomeController extends UIBase {
             this.sidebarButton.node.off(Button.EventType.CLICK, this.onSidebarButtonClick, this);
         }
         this.sidebarButton = undefined;
+        if (this.wheelButton && isValid(this.wheelButton.node, true)) {
+            this.wheelButton.node.off(Button.EventType.CLICK, this.onWheelButtonClick, this);
+        }
+        this.wheelButton = undefined;
         const playerInfo = this.playerInfo; this.playerInfo = undefined;
         if (playerInfo && isValid(playerInfo, true)) playerInfo.dispose();
         const settings = this.settings; this.settings = undefined;

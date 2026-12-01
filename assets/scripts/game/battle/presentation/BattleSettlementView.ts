@@ -6,11 +6,18 @@ import { playerRank } from '../../../model/player/PlayerRank';
 import { loadPlayerBadge, PLAYER_RANK_BUNDLE, RANK_LEVEL_PREFAB_PATH } from '../../../ui/common/PlayerUIAssets';
 import { RankLevelAssets, RankLevelView } from '../../../ui/season/RankLevelView';
 import { AudioService } from '../../../audio/AudioService';
+import { ToastService } from '../../../ui/common/ToastService';
 
 export interface SettlementReward {
     ok: boolean;
     coins: number;
+    starsDelta: number;
     merit: number;
+}
+
+export interface SettlementDoubleActions {
+    showAd(): Promise<boolean>;
+    claim(): Promise<{ reward: SettlementReward; detail: string }>;
 }
 
 @_decorator.ccclass('BattleSettlementView')
@@ -29,6 +36,13 @@ export class BattleSettlementView extends Component {
     private rankLevelLoading?: Promise<void>;
     private rankAssets?: RankLevelAssets;
     private playerProfile?: Readonly<PlayerProfile>;
+    private doubleButton?: Button;
+    private doubleClick?: () => void;
+    private doubleActions?: SettlementDoubleActions;
+    private currentWinner?: 0 | 1 | 'draw';
+    private currentReward?: SettlementReward;
+    private doubleBusy = false;
+    private doubleAdCompleted = false;
     initialize(data: sp.SkeletonData, victoryArt: SpriteFrame, failureArt: SpriteFrame): void {
         const ui = this.ui ?? (this.ui = new ViewNodes(this.node));
         this.data = data;
@@ -36,13 +50,18 @@ export class BattleSettlementView extends Component {
         ui.at('bg/victory_icon', Sprite).spriteFrame = victoryArt;
         ui.at('bg/fail_icon', Sprite).spriteFrame = failureArt;
         this.detail = this.node.getChildByPath('Detail')?.getComponent(Label) ?? this.createDetailLabel();
-        const doubleReward = this.node.getChildByName('btn_double');
-        // if (doubleReward) doubleReward.active = false;
+        this.doubleButton = this.node.getChildByName('btn_double')?.getComponent(Button) ?? undefined;
     }
     show(winner: 0 | 1 | 'draw', detail: string, player: Readonly<PlayerProfile>,
-        resources: ResourceLoader, back: () => void, reward: SettlementReward): void {
+        resources: ResourceLoader, back: () => void, reward: SettlementReward,
+        doubleActions?: SettlementDoubleActions): void {
         const ui = this.ui ?? (this.ui = new ViewNodes(this.node));
         this.node.active = true;
+        this.currentWinner = winner;
+        this.currentReward = reward;
+        this.doubleActions = doubleActions;
+        this.doubleBusy = false;
+        this.doubleAdCompleted = false;
         // The refreshed prefab keeps both result icons authored, but the Spine node
         // starts disabled so it does not render while the prefab is being assembled.
         // Treat a draw as the non-victory result until a dedicated draw asset exists.
@@ -52,11 +71,7 @@ export class BattleSettlementView extends Component {
         const failureReward = this.node.getChildByName('failure_reward');
         if (successReward) successReward.active = reward.ok && winner === 0;
         if (failureReward) failureReward.active = reward.ok && winner !== 0;
-        if (reward.ok) {
-            this.setRewardValue('success_reward/icon_frame_1/value', reward.coins);
-            this.setRewardValue('success_reward/icon_frame_2/value', reward.merit);
-            this.setRewardValue('failure_reward/icon_frame_1/value', reward.coins);
-        }
+        this.renderReward(reward);
         const detailLabel = this.detail ?? (this.detail = this.node.getChildByPath('Detail')?.getComponent(Label) ?? this.createDetailLabel());
         if (detailLabel) detailLabel.string = (winner === 'draw' ? '平局\n' : '') + detail;
         this.renderPlayer(player, resources);
@@ -70,6 +85,13 @@ export class BattleSettlementView extends Component {
             back();
         };
         this.backNode.on(Button.EventType.CLICK, this.backClick);
+        this.bindDoubleReward();
+    }
+    private renderReward(reward: SettlementReward): void {
+        if (!reward.ok) return;
+        this.setRewardValue('success_reward/icon_frame_1/value', reward.coins);
+        this.setRewardValue('success_reward/icon_frame_2/value', reward.merit);
+        this.setRewardValue('failure_reward/icon_frame_1/value', reward.coins);
     }
     private setRewardValue(path: string, value: number): void {
         const label = this.node.getChildByPath(path)?.getComponent(Label);
@@ -172,6 +194,56 @@ export class BattleSettlementView extends Component {
         if (this.backClick && isValid(this.backNode, true)) this.backNode!.off(Button.EventType.CLICK, this.backClick);
         this.back = undefined; this.backClick = undefined; this.backNode = undefined;
     }
+    private bindDoubleReward(): void {
+        this.unbindDoubleReward();
+        const button = this.doubleButton;
+        if (!button) return;
+        const available = Boolean(this.doubleActions && this.currentReward?.ok && this.currentWinner !== 'draw');
+        button.node.active = available;
+        button.interactable = available;
+        if (!available) return;
+        this.doubleClick = () => {
+            AudioService.playButton();
+            void this.claimDoubleReward();
+        };
+        button.node.on(Button.EventType.CLICK, this.doubleClick);
+    }
+    private async claimDoubleReward(): Promise<void> {
+        if (this.doubleBusy || !this.doubleActions || !this.currentWinner) return;
+        this.doubleBusy = true;
+        const button = this.doubleButton!;
+        button.interactable = false;
+        try {
+            if (!this.doubleAdCompleted) {
+                const completed = await this.doubleActions.showAd();
+                if (!completed) {
+                    ToastService.show('需完整观看广告才能领取双倍奖励');
+                    return;
+                }
+                this.doubleAdCompleted = true;
+            }
+            const result = await this.doubleActions.claim();
+            if (!isValid(this, true)) return;
+            if (!result.reward.ok) {
+                ToastService.show(result.detail);
+                return;
+            }
+            this.renderReward(result.reward);
+            if (this.detail) this.detail.string = result.detail;
+            button.node.active = false;
+            ToastService.show('双倍奖励领取成功');
+        } catch (error) {
+            if (isValid(this, true)) ToastService.show(`双倍奖励领取失败：${String(error)}`);
+        } finally {
+            this.doubleBusy = false;
+            if (isValid(button, true) && button.node.active) button.interactable = true;
+        }
+    }
+    private unbindDoubleReward(): void {
+        if (this.doubleClick && this.doubleButton && isValid(this.doubleButton.node, true))
+            this.doubleButton.node.off(Button.EventType.CLICK, this.doubleClick);
+        this.doubleClick = undefined;
+    }
     onDestroy(): void {
         this.playRequest++; this.playerRevision++;
         this.data = undefined; this.rankLevel = undefined;
@@ -179,6 +251,11 @@ export class BattleSettlementView extends Component {
         this.rankLevelNode = undefined; this.rankLevelLoading = undefined;
         this.rankAssets = undefined; this.playerProfile = undefined;
         this.unbindBack();
+        this.unbindDoubleReward();
+        this.doubleButton = undefined;
+        this.doubleActions = undefined;
+        this.currentWinner = undefined;
+        this.currentReward = undefined;
     }
 
     /** The refreshed settlement prefab no longer contains the old Detail node. */

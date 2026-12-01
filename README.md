@@ -10,7 +10,7 @@ Cocos Creator 3.8.8 / TypeScript / 750×1334 / Box2D。
 | --- | --- | ---: | --- | --- |
 | 主包 | 本地主包 | - | - | 启动场景、轻量主场景、全部业务脚本、启动配置/表 |
 | `ui_bundle` | 本地分包 | 6 | - | 大厅壳、首页、导航、PlayerInfo、ModalLayer、共享按钮和头像 |
-| `settings_ui` | 远程包 | 4 | `ui_bundle` | 玩家设置、头像设置和昵称修改 |
+| `settings_ui` | 远程包 | 4 | `ui_bundle` | 玩家设置、头像设置、昵称修改、侧边栏与转盘游戏 |
 | `heroes_bundle` | 远程包 | 4 | `ui_bundle` | 英雄页 Prefab、英雄肖像与卡牌底图 |
 | `battle_runtime` | 本地分包 | 5 | `ui_bundle` | 战斗场景、核心 HUD、匹配/VS、手牌、单位、教程地图、暂停、回合结算与最终结算 |
 | `combat_shared` | 远程包 | 4 | `ui_bundle` | 公共战斗底座、兵种批量 Spine 与战斗特效 |
@@ -44,6 +44,11 @@ assets/bundles/remote/
 - 调参和英雄攻击 GM Prefab 存放在不入 Bundle 的 `assets/prefabs/debug`，正式包不会携带这些调试资源。
 - 教学结束后只预取英雄/地图 Bundle 配置，以及公共战斗和当前阵容所需的英雄战斗资源；不再预热设置、赛季和全部地图。
 - 设置页改为远程 Bundle，在大厅中按操作加载并显示加载状态。
+- 首页 `btn_wheelgame` 打开远程 `WheelGameView`。每日转盘组、10 次保底和免费次数由服务端维护；
+  抖音免费抽奖必须先完整播放激励视频，真实广告位 ID 配置在 `app.json` 的
+  `douyinRewardedAdUnitId`。Web 预览只模拟广告完成，便于本地联调。
+- 战斗结算 `btn_double` 使用同一抖音激励视频广告位；完整观看后调用 `/battles/double`，
+  金币和军功翻倍，星数保持基础结算结果。
 - 抖音构建使用 `wasm` 原生代码模式并启用 Brotli，不再同时打包 asmjs 版本和未压缩 wasm；当前主包约 3.72 MiB。
 - 英雄页先显示已编排界面和卡片状态，头像、品质底图、详情/上阵弹窗在首帧后并行预热；不再让详情 Prefab 阻塞整个页面入口。
 - 军功奖励短按进入领取界面，长按进入奖励详情；未领取、已领取和锁定状态都支持长按。奖励表只展示编号大于 0 的最多 6 个物品；详情卡片保持 0.4 倍，并锚定在对应军功节点上方，领取界面为 1:1。

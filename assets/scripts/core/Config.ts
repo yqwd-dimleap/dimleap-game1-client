@@ -17,6 +17,8 @@ export interface AppConfig {
     remoteBaseUrl: { web: string; wx: string; tt: string };
     /** Package-owned fallback when the remote version manifest and its local cache are unavailable. */
     remoteVersion: string;
+    /** Douyin rewarded-video placement used to unlock the daily free wheel draw. */
+    douyinRewardedAdUnitId?: string;
     /** Runtime loading and build checks share this delivery manifest. */
     bundles: Record<string, BundleDefinition>;
 }
@@ -27,6 +29,9 @@ export function parseConfig(value: unknown): AppConfig {
         throw new Error('Invalid bootstrap configuration');
     if (!/^v?[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(c.remoteVersion))
         throw new Error(`Invalid remote version: ${c.remoteVersion}`);
+    if (c.douyinRewardedAdUnitId !== undefined &&
+        (typeof c.douyinRewardedAdUnitId !== 'string' || c.douyinRewardedAdUnitId.length > 128))
+        throw new Error('Invalid Douyin rewarded ad unit id');
     for (const key of ['web', 'wx', 'tt'] as const) {
         const url = c.remoteBaseUrl[key];
         if (typeof url !== 'string' || (url && !/^https:\/\//.test(url))) throw new Error(`Invalid CDN URL: ${key}`);

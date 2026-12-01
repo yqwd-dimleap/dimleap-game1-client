@@ -10,10 +10,10 @@ import { Api } from '../net/Api';
 import { CloudClient } from '../net/CloudClient';
 import type {
     CloudBattleResult, CloudBattleStart, CloudBootstrap, CloudHeroMutation, CloudLeaderboard, CloudMeritClaim,
-    CloudSidebarClaim, CloudSidebarState,
+    CloudSidebarClaim, CloudSidebarState, CloudWheelDraw, CloudWheelDrawMode, CloudWheelState,
 } from '../net/CloudTypes';
 import { createPlatform } from '../sdk/PlatformFactory';
-import { isSidebarPlatform } from '../sdk/Platform';
+import { isRewardedAdPlatform, isSidebarPlatform } from '../sdk/Platform';
 import { MemoryGuard } from '../sdk/MemoryGuard';
 import { bindCoinWallet } from '../ui/main/PlayerGoldView';
 import { StartupTrace } from '../core/StartupTrace';
@@ -206,6 +206,38 @@ export class GameApp {
         return result;
     }
 
+    async loadWheelState(): Promise<CloudWheelState> {
+        return this.cloud.request<CloudWheelState>('/wheel/state');
+    }
+
+    async showRewardedAd(): Promise<boolean> {
+        if (!isRewardedAdPlatform(this.platform)) throw new Error('当前平台不支持激励视频广告');
+        return this.platform.showRewardedAd(this.config.douyinRewardedAdUnitId ?? '');
+    }
+
+    async drawWheel(mode: CloudWheelDrawMode, requestId: string): Promise<CloudWheelDraw> {
+        const result = await this.cloud.request<CloudWheelDraw>('/wheel/draw', {
+            method: 'POST',
+            body: { mode, requestId },
+        });
+        if (!Number.isSafeInteger(result.groupId) || result.groupId <= 0 ||
+            !Number.isSafeInteger(result.leftTimes) || result.leftTimes < 1 || result.leftTimes > 10 ||
+            !Number.isSafeInteger(result.reward?.slot) || result.reward.slot < 1 || result.reward.slot > 8)
+            throw new Error('抽奖服务返回的数据无效');
+        const profile = this.heroes.snapshot();
+        profile.coins = result.coins;
+        if (result.hero) {
+            if (!HERO_IDS.includes(result.hero.key as HeroId)) throw new Error('抽奖服务返回了未知英雄');
+            profile.heroes[result.hero.key as HeroId] = {
+                level: result.hero.level,
+                shards: result.hero.shards,
+                unlocked: result.hero.unlocked,
+            };
+        }
+        this.heroes.applyCloud(profile);
+        return result;
+    }
+
     async updateProfile(patch: { nickname?: string; avatarId?: number }): Promise<boolean> {
         if (patch.nickname !== undefined) {
             const parsed = parsePlayerNickname(patch.nickname);
@@ -271,31 +303,12 @@ export class GameApp {
                     method: 'POST',
                     body: { ticket: battle.ticket, result: winner === 0 ? 'win' : 'loss' },
                 });
-                this.player = {
-                    ...this.player,
-                    matches: result.player.matches,
-                    netStars: result.player.netStars,
-                    merit: result.player.merit,
-                };
-                this.profile = this.buildProfile();
-                this.heroes.applyCloud({
-                    ...this.heroes.snapshot(),
-                    coins: result.player.coins,
-                });
-                this.save.write(this.player);
-                this.seasons.invalidate();
-                this.events.emit('match:finished', { winner });
-                this.events.emit('profile:changed', this.profile);
+                const settled = this.applyBattleResult(result, winner,
+                    result.duplicate ? '奖励已确认' : '结算成功');
                 this.battleStart = undefined;
                 this.battleMatch = undefined;
                 this.syncDebugState();
-                return {
-                    ok: true,
-                    message: result.duplicate ? '奖励已确认' : '结算成功',
-                    coins: result.reward.coins,
-                    starsDelta: result.reward.starsDelta,
-                    merit: result.reward.merit,
-                };
+                return settled;
             } catch (error) {
                 lastError = error;
                 if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1)));
@@ -303,6 +316,44 @@ export class GameApp {
         }
         console.error('[Cloud] battle settlement failed after retries', lastError);
         return { ok: false, message: `结算失败，请重试：${String(lastError)}`, coins: 0, starsDelta: 0, merit: 0 };
+    }
+
+    async doubleBattleReward(ticket: string): Promise<FinishMatchResult> {
+        try {
+            const result = await this.cloud.request<CloudBattleResult>('/battles/double', {
+                method: 'POST',
+                body: { ticket },
+            });
+            return this.applyBattleResult(result, result.reward.result === 'win' ? 0 : 1,
+                result.duplicate ? '双倍奖励已确认' : '双倍奖励领取成功');
+        } catch (error) {
+            return { ok: false, message: `双倍奖励领取失败：${String(error)}`, coins: 0, starsDelta: 0, merit: 0 };
+        }
+    }
+
+    private applyBattleResult(result: CloudBattleResult, winner: 0 | 1, message: string): FinishMatchResult {
+        this.player = {
+            ...this.player,
+            matches: result.player.matches,
+            netStars: result.player.netStars,
+            merit: result.player.merit,
+        };
+        this.profile = this.buildProfile();
+        this.heroes.applyCloud({
+            ...this.heroes.snapshot(),
+            coins: result.player.coins,
+        });
+        this.save.write(this.player);
+        this.seasons.invalidate();
+        this.events.emit('match:finished', { winner });
+        this.events.emit('profile:changed', this.profile);
+        return {
+            ok: true,
+            message,
+            coins: result.reward.coins,
+            starsDelta: result.reward.starsDelta,
+            merit: result.reward.merit,
+        };
     }
 
     setSound(sound: boolean): boolean {

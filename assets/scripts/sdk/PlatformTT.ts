@@ -1,4 +1,4 @@
-import { MiniGamePlatform, PlatformLoginError, SidebarPlatform } from './Platform';
+import { MiniGamePlatform, PlatformLoginError, RewardedAdPlatform, RewardedVideoAd, SidebarPlatform } from './Platform';
 
 const SIDEBAR_SCENE = 'sidebar';
 const SIDEBAR_RETURN_TIMEOUT_MS = 10 * 60 * 1000;
@@ -15,11 +15,54 @@ function sidebarFailure(error: unknown, action: 'check' | 'open'): PlatformLogin
     );
 }
 
-export class PlatformTT extends MiniGamePlatform implements SidebarPlatform {
+export class PlatformTT extends MiniGamePlatform implements SidebarPlatform, RewardedAdPlatform {
     readonly kind = 'tt' as const;
+    private readonly rewardedAds = new Map<string, RewardedVideoAd>();
 
     /** Douyin only returns a non-anonymous code after its login consent flow. */
     override login(): Promise<{ code: string }> { return super.login({ force: true }); }
+
+    showRewardedAd(adUnitId: string): Promise<boolean> {
+        if (!adUnitId.trim()) return Promise.reject(new PlatformLoginError(
+            'REWARDED_AD_NOT_CONFIGURED',
+            '抖音激励广告位尚未配置',
+        ));
+        if (!this.host.createRewardedVideoAd) return Promise.reject(new PlatformLoginError(
+            'REWARDED_AD_UNSUPPORTED',
+            '当前抖音版本不支持激励视频广告',
+        ));
+        let ad = this.rewardedAds.get(adUnitId);
+        if (!ad) {
+            ad = this.host.createRewardedVideoAd({ adUnitId });
+            this.rewardedAds.set(adUnitId, ad);
+        }
+        return new Promise<boolean>((resolve, reject) => {
+            let settled = false;
+            const finish = (callback: () => void): void => {
+                if (settled) return;
+                settled = true;
+                ad!.offClose?.(onClose);
+                callback();
+            };
+            const onClose = (result?: { isEnded?: boolean }): void => {
+                finish(() => resolve(result === undefined || result.isEnded === true));
+            };
+            ad!.onClose(onClose);
+            const present = async (): Promise<void> => {
+                try {
+                    await ad!.show();
+                } catch (error) {
+                    if (!ad!.load) throw error;
+                    await ad!.load();
+                    await ad!.show();
+                }
+            };
+            void present().catch(error => finish(() => reject(new PlatformLoginError(
+                'REWARDED_AD_SHOW_FAILED',
+                `激励视频暂时无法播放：${String((error as { errMsg?: unknown })?.errMsg ?? error)}`,
+            ))));
+        });
+    }
 
     async openSidebar(): Promise<void> {
         const host = this.host;

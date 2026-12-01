@@ -1,7 +1,12 @@
-import { HttpOptions, Platform, PlatformRequestError } from './Platform';
-export class PlatformWeb implements Platform {
+import { HttpOptions, PlatformRequestError, RewardedAdPlatform } from './Platform';
+export class PlatformWeb implements RewardedAdPlatform {
     readonly kind = 'web' as const;
     login(): Promise<{ code: string }> { return Promise.reject(new Error('浏览器原型使用本地游客，无平台登录凭证')); }
+    async showRewardedAd(): Promise<boolean> {
+        await new Promise(resolve => setTimeout(resolve, 1_200));
+        console.info('[Wheel] Local Web preview simulated a completed rewarded video.');
+        return true;
+    }
     async request<T>(url: string, options: HttpOptions): Promise<T> {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 15000);

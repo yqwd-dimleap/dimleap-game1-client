@@ -1,4 +1,4 @@
-import { instantiate, isValid, Node, Prefab } from 'cc';
+import { instantiate, isValid, Node, Prefab, SpriteFrame } from 'cc';
 import { ResourceScope } from '../../core/ResourceScope';
 import { BUNDLES } from '../../core/Bundles';
 import { ModalPresenter } from '../../ui/common/ModalHost';
@@ -6,10 +6,11 @@ import { SetUpView } from '../../ui/main/SetUpView';
 import { AvatarSetUpView } from '../../ui/main/AvatarSetUpView';
 import { NickNameModifyView } from '../../ui/main/NickNameModifyView';
 import { SidebarView } from '../../ui/main/SidebarView';
-import { canUseSidebarEntry } from '../../sdk/Platform';
+import { WheelGameView } from '../../ui/main/WheelGameView';
+import { canUseRewardedAd, canUseSidebarEntry } from '../../sdk/Platform';
 import { GameApp } from '../GameApp';
 
-type Page = 'SetUpView' | 'AvatarSetUpView' | 'NickNameModifyView' | 'SidebarView';
+type Page = 'SetUpView' | 'AvatarSetUpView' | 'NickNameModifyView' | 'SidebarView' | 'WheelGameView';
 interface Entry { scope: ResourceScope; node?: Node; closed: boolean }
 
 /** Owns dynamically loaded settings modals, drafts and their resource lifetimes. */
@@ -18,7 +19,13 @@ export class PlayerSettingsController {
     private disposed = false;
     private readonly profileOff: () => void;
     private readonly settingsOff: () => void;
-    constructor(private app: GameApp, private modals: ModalPresenter, private report: (message: string) => void) {
+    constructor(
+        private app: GameApp,
+        private modals: ModalPresenter,
+        private report: (message: string) => void,
+        private setOverlayOpen: (open: boolean) => void = () => {},
+        private setWaiting: (visible: boolean) => void = () => {},
+    ) {
         this.profileOff = app.events.on('profile:changed', profile => {
             const entry = this.entries.get('SetUpView'), view = entry?.node?.getComponent(SetUpView);
             if (entry && view) void view.renderPlayer(profile, entry.scope).catch(error => {
@@ -37,10 +44,14 @@ export class PlayerSettingsController {
         }
         void this.openPage('SidebarView');
     }
+    openWheel(): void { void this.openPage('WheelGameView'); }
     private async openPage(page: Page, parent?: Entry): Promise<void> {
         if (this.disposed || this.entries.has(page) || parent?.closed) return;
         const entry: Entry = { scope: this.app.res.createScope(`player-settings:${page}`), closed: false };
         this.entries.set(page, entry);
+        this.syncOverlayState();
+        const waitingForBundle = !this.app.res.isBundleLoaded(BUNDLES.settings);
+        if (waitingForBundle) this.setWaiting(true);
         const close = (): void => { if (entry.node) this.modals.close(entry.node); };
         try {
             this.report('');
@@ -73,7 +84,7 @@ export class PlayerSettingsController {
                     if (saved) close();
                     return saved;
                 });
-            } else {
+            } else if (page === 'SidebarView') {
                 const view = node.getComponent(SidebarView);
                 if (!view) throw new Error('SidebarView requires SidebarView component');
                 view.initialize(close, {
@@ -81,14 +92,29 @@ export class PlayerSettingsController {
                     enter: () => this.app.enterDouyinSidebar(),
                     claim: () => this.app.claimSidebarReward(),
                 });
+            } else {
+                const view = node.getComponent(WheelGameView);
+                if (!view) throw new Error('WheelGameView requires WheelGameView component');
+                view.initialize(close, {
+                    load: () => this.app.loadWheelState(),
+                    draw: (mode, id) => this.app.drawWheel(mode, id),
+                    showAd: () => this.app.showRewardedAd(),
+                    supportsAd: canUseRewardedAd(this.app.platform.kind),
+                    loadItemIcon: itemId => entry.scope.load(
+                        BUNDLES.settings, `textures/items/item_${itemId}/spriteFrame`, SpriteFrame,
+                    ),
+                    coins: () => this.app.heroes.snapshot().coins,
+                });
             }
-            const bounds = node.getChildByName('bg');
+            const bounds = node.getChildByName('bg') ?? node.getChildByName('wheel_node')?.getChildByName('bg');
             if (!bounds) throw new Error(`${page} requires bg`);
             this.modals.open(node, { bounds, closed: () => this.release(page, entry) });
         } catch (error) {
             const report = !this.disposed && !entry.closed && !parent?.closed;
             this.release(page, entry);
             if (report) this.report(`设置页面加载失败，可再次点击重试：${String(error)}`);
+        } finally {
+            if (waitingForBundle) this.setWaiting(false);
         }
     }
     private release(page: Page, entry: Entry): void {
@@ -97,7 +123,9 @@ export class PlayerSettingsController {
         if (this.entries.get(page) === entry) this.entries.delete(page);
         if (entry.node && isValid(entry.node, true)) { entry.node.removeFromParent(); entry.node.destroy(); }
         entry.scope.dispose();
+        this.syncOverlayState();
     }
+    private syncOverlayState(): void { this.setOverlayOpen(this.entries.size > 0); }
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true; this.profileOff(); this.settingsOff();
