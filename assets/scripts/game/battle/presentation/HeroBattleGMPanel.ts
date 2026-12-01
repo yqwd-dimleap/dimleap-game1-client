@@ -9,6 +9,7 @@ import { CombatModel, UnitState } from '../../../model/battle/CombatModel';
 import { TroopAssets } from './TroopAssets';
 import { TroopSpineView } from './TroopSpineView';
 import { ArrowProjectiles } from './ArrowProjectiles';
+import { HeroConfigEditor } from './HeroConfigEditor';
 import {
     BATTLE_FEEDBACK, ENEMY_OUTLINE_SCALE_LIMIT, HIT_OPACITY_LIMIT, TROOP_SCALE_LIMIT, feedbackValue,
 } from './BattleFeedbackSettings';
@@ -47,10 +48,13 @@ export class HeroBattleGMPanel extends Component {
     private previewScale = BATTLE_FEEDBACK.troopScale;
     private hitOpacity = BATTLE_FEEDBACK.hitOpacity;
     private enemyOutlineScale = BATTLE_FEEDBACK.enemyOutlineScale;
+    private configEditor!: HeroConfigEditor;
     private listeners: (() => void)[] = [];
 
     async initialize(scope: ResourceScope, close: () => void): Promise<void> {
         this.scope = scope; this.ui = new ViewNodes(this.node);
+        this.configEditor = this.ui.at('HeroConfigPanel', HeroConfigEditor);
+        this.configEditor.initialize(() => this.replay());
         this.cloneButton('ScaleDown', 'HitOpacityDown', -90, -400, '受击 -');
         this.cloneButton('ScaleUp', 'HitOpacityUp', 90, -400, '受击 +');
         this.cloneButton('ScaleDown', 'EnemyOutlineDown', -180, -450, '描边 -');
@@ -74,7 +78,11 @@ export class HeroBattleGMPanel extends Component {
         bind('Close', close);
         let heroButtons = 0;
         HERO_IDS.forEach((id, i) => {
-            if (bind(`btn_hero_${i + 1}`, () => { this.selected = id; this.replay(); }, false)) heroButtons++;
+            if (bind(`btn_hero_${i + 1}`, () => {
+                this.selected = id;
+                this.replay();
+                this.configEditor.show(id);
+            }, false)) heroButtons++;
         });
         if (heroButtons < HERO_IDS.length)
             console.warn(`[HeroBattleGM] ${HERO_IDS.length - heroButtons} hero button(s) are not authored; remaining heroes can still be tested after adding their buttons.`);
@@ -366,8 +374,13 @@ export class HeroBattleGMPanel extends Component {
         this.disposed = true; this.ready = false;
         this.listeners.splice(0).forEach(off => off()); this.arrows?.clear(); this.clearDamagePopups(); this.model = undefined;
         // Clear native references before releasing the independent resource scope.
-        for (const visual of this.node.getComponentsInChildren(TroopSpineView)) visual.enabled = false;
-        for (const skeleton of this.node.getComponentsInChildren(sp.Skeleton)) { this.assets.detachBatch(skeleton); skeleton.clearTracks(); skeleton.skeletonData = null; }
+        const visuals = [this.actor, ...this.targets].filter(visual => !!visual && isValid(visual, true));
+        for (const visual of visuals) {
+            visual.enabled = false;
+            const skeleton = visual.node.getComponent(sp.Skeleton);
+            if (!skeleton) continue;
+            this.assets.detachBatch(skeleton); skeleton.clearTracks(); skeleton.skeletonData = null;
+        }
         this.assets.destroy(); this.scope?.dispose();
     }
     onDestroy(): void { this.dispose(); }

@@ -33,10 +33,11 @@ const HERO_ATTACK_CUES: Record<HeroId, AudioCue> = {
 
 const ESSENTIAL_CLIPS: readonly string[] = [
     AUDIO_CLIPS.musicMenu, AUDIO_CLIPS.button,
-    AUDIO_CLIPS.cardUncover, AUDIO_CLIPS.popupShow,
+    AUDIO_CLIPS.cardUncover, AUDIO_CLIPS.increaseNumber, AUDIO_CLIPS.popupShow,
     AUDIO_CLIPS.matchmakingStart, AUDIO_CLIPS.matchmakingRoll, AUDIO_CLIPS.playerFound,
     AUDIO_CLIPS.turnStart, AUDIO_CLIPS.roundStart, AUDIO_CLIPS.battleStart,
     AUDIO_CLIPS.roundWon, AUDIO_CLIPS.roundLost, AUDIO_CLIPS.playerWon, AUDIO_CLIPS.playerLost,
+    AUDIO_CLIPS.archerAttackOne, AUDIO_CLIPS.roudVs,
     AUDIO_CLIPS.tokenSpawn, AUDIO_CLIPS.tokenSpawnUnits, AUDIO_CLIPS.slingRelease,
     ...AUDIO_CUES.attackLight, ...AUDIO_CUES.attackHeavy, ...AUDIO_CUES.attackArcher,
     ...AUDIO_CUES.attackWhoosh, ...AUDIO_CUES.impact,

@@ -4,10 +4,19 @@ import type { HeroId } from '../battle/types';
 export const GAME_TABLE_NAMES = ['hero_config', 'hero_level_config', 'item_config', 'ai_difficulty_config', 'rank_config', 'season_merit_reward', 'season_ranking_reward'] as const;
 export type GameTableName = typeof GAME_TABLE_NAMES[number];
 export type TableDocuments = Record<GameTableName, unknown>;
-export interface HeroRow { name: string; hp: number; attack: number; move_speed_px_s: number; attack_rate_s: number; attack_wait_s: number; attack_range_px: number; initial_count: number; action_point_cost: number; fragment_item_id: number; initially_unlocked: number; unlock_fragments: number; tier: number; tier_name: string; attack_tier: 1 | 2 }
+export interface HeroRow {
+    name: string; hp: number; attack: number; move_speed_px_s: number; attack_rate_s: number;
+    attack_wait_s: number; attack_range_px: number; initial_count: number; action_point_cost: number;
+    fragment_item_id: number; initially_unlocked: number; unlock_fragments: number; tier: number;
+    tier_name: string; hero_description: string; attack_tier: 1 | 2;
+}
 export interface LevelRow { hp_multiplier: number; attack_multiplier: number; next_level_gold: number; next_level_fragments: number; can_upgrade: number }
 export interface ItemRow { name: string; tier: number; tier_name: string; item_type: string }
-export interface AIRow { name: string; enemy_hero_level: number; aim_error_deg: number; power_error_ratio: number; bonus_zone_weight: number; displace_enemy_weight: number }
+export interface AIRow {
+    name: string; enemy_hero_level: number; hero_pool: string; aim_error_deg: number;
+    power_error_ratio: number; zone_base: number; zone_bonus_points: number;
+    contest_zone_bonus: number; displace_enemy_weight: number; action_point: number;
+}
 export interface RankRow { name: string; division_start: number; min_stars: number; max_stars: number; stars_per_division: number; is_repeating: number; repeat_start: number; name_template: string; ai_difficulty_id: number }
 export interface MeritReward { id: number; requiredMerit: number; items: readonly { id: number; amount: number }[] }
 export interface RankingReward { id: number; name: string; minRank: number; maxRank: number; items: readonly { id: number; amount: number }[] }
@@ -19,7 +28,35 @@ const HERO_BY_TABLE_ID = Object.entries(HERO_TABLE_IDS).reduce<Record<string, He
     byId[String(id)] = hero as HeroId;
     return byId;
 }, {});
+export function parseHeroPool(value: string, label = 'hero_pool'): readonly HeroId[] {
+    if (typeof value !== 'string' || !/^[1-9]\d*(?:\|[1-9]\d*)*$/.test(value))
+        throw new Error(`${label}: expected pipe-separated numeric hero IDs`);
+    const ids = value.split('|').map(Number);
+    if (ids.length > 5) throw new Error(`${label}: supports at most 5 heroes`);
+    if (new Set(ids).size !== ids.length) throw new Error(`${label}: duplicate hero IDs`);
+    const heroes = ids.map(id => HERO_BY_TABLE_ID[String(id)]);
+    if (heroes.some(hero => !hero)) throw new Error(`${label}: unknown hero ID`);
+    return Object.freeze(heroes as HeroId[]);
+}
 type Rows<T> = Readonly<Record<string, Readonly<T>>>;
+function cloneDocuments(documents: TableDocuments): TableDocuments {
+    return JSON.parse(JSON.stringify(documents)) as TableDocuments;
+}
+function candidateDocuments(id: number, row: HeroRow): TableDocuments {
+    const source = GameTables['sourceDocuments'];
+    if (!source) throw new Error('Game tables have not loaded');
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`hero_config/${id}: invalid row id`);
+    const documents = cloneDocuments(source);
+    const heroes = documents.hero_config;
+    if (!heroes || Array.isArray(heroes) || typeof heroes !== 'object')
+        throw new Error('hero_config: empty or invalid table');
+    const table = heroes as Record<string, unknown>;
+    const existing = table[String(id)];
+    if (!existing || Array.isArray(existing) || typeof existing !== 'object')
+        throw new Error(`hero_config/${id}: invalid record`);
+    table[String(id)] = { ...existing, ...row };
+    return documents;
+}
 function table<T>(name: GameTableName, value: unknown, positive: string[], integers: string[], texts: string[], flags: string[] = [],
     nonnegative: string[] = []): Rows<T> {
     if (!value || Array.isArray(value) || typeof value !== 'object' || !Object.keys(value).length) throw new Error(`${name}: empty or invalid table`);
@@ -41,9 +78,28 @@ function table<T>(name: GameTableName, value: unknown, positive: string[], integ
 /** Validates all six documents before publishing. Pure data: no Cocos/resource imports. */
 export class GameTables {
     private static value?: GameTables;
+    private static sourceDocuments?: TableDocuments;
     static get ready(): boolean { return !!this.value; }
     static get current(): GameTables { if (!this.value) throw new Error('Game tables have not loaded'); return this.value; }
-    static install(documents: TableDocuments): GameTables { const next = new GameTables(documents); this.value = next; return next; }
+    static install(documents: TableDocuments): GameTables {
+        const snapshot = cloneDocuments(documents);
+        const next = new GameTables(snapshot);
+        this.sourceDocuments = snapshot;
+        this.value = next;
+        return next;
+    }
+    /** Validate a hero edit against every affected game-table rule without publishing it. */
+    static validateHeroRow(id: number, row: HeroRow): void {
+        new GameTables(candidateDocuments(id, row));
+    }
+    /** Publish a saved hero row so the running battle immediately reads the new values. */
+    static setHeroRow(id: number, row: HeroRow): GameTables {
+        const documents = candidateDocuments(id, row);
+        const next = new GameTables(documents);
+        this.sourceDocuments = documents;
+        this.value = next;
+        return next;
+    }
     readonly heroes: Rows<HeroRow>;
     readonly levels: Rows<LevelRow>;
     readonly items: Rows<ItemRow>;
@@ -55,10 +111,11 @@ export class GameTables {
     constructor(documents: TableDocuments) {
         this.heroes = table('hero_config', documents.hero_config, ['hp', 'attack', 'move_speed_px_s', 'attack_range_px'],
             ['initial_count', 'action_point_cost', 'fragment_item_id', 'unlock_fragments', 'tier', 'attack_tier'],
-            ['name', 'tier_name'], ['initially_unlocked'], ['attack_rate_s', 'attack_wait_s']);
+            ['name', 'tier_name', 'hero_description'], ['initially_unlocked'], ['attack_rate_s', 'attack_wait_s']);
         this.levels = table('hero_level_config', documents.hero_level_config, ['hp_multiplier', 'attack_multiplier'], ['next_level_gold', 'next_level_fragments'], [], ['can_upgrade']);
         this.items = table('item_config', documents.item_config, [], ['tier'], ['name', 'tier_name', 'item_type']);
-        this.ai = table('ai_difficulty_config', documents.ai_difficulty_config, ['enemy_hero_level'], ['enemy_hero_level'], ['name']);
+        this.ai = table('ai_difficulty_config', documents.ai_difficulty_config,
+            ['enemy_hero_level'], ['enemy_hero_level', 'action_point'], ['name', 'hero_pool']);
         // max_stars intentionally permits -1 for the last, unbounded rank.
         this.ranks = table('rank_config', documents.rank_config, ['stars_per_division'], ['min_stars', 'division_start', 'repeat_start', 'ai_difficulty_id'], ['name', 'name_template'], ['is_repeating']);
         this.maxHeroLevel = Object.keys(this.levels).length;
@@ -81,8 +138,12 @@ export class GameTables {
         if (new Set(usedFragments).size !== usedFragments.length) throw new Error('hero_config: duplicate fragment item');
         for (const [id, row] of Object.entries(this.ai)) {
             if (!this.levels[row.enemy_hero_level]) throw new Error(`ai_difficulty_config/${id}: unknown enemy level`);
-            for (const field of ['aim_error_deg', 'power_error_ratio', 'bonus_zone_weight', 'displace_enemy_weight'] as const)
-                if (!Number.isFinite(row[field]) || row[field] < 0 || (field === 'power_error_ratio' && row[field] > 1)) throw new Error(`ai_difficulty_config/${id}/${field}: invalid number`);
+            for (const field of ['aim_error_deg', 'power_error_ratio', 'zone_base', 'zone_bonus_points',
+                'contest_zone_bonus', 'displace_enemy_weight'] as const)
+                if (!Number.isFinite(row[field]) || row[field] < 0 || (field === 'power_error_ratio' && row[field] > 1))
+                    throw new Error(`ai_difficulty_config/${id}/${field}: invalid number`);
+            parseHeroPool(row.hero_pool, `ai_difficulty_config/${id}/hero_pool`);
+            if (row.action_point < 6 || row.action_point > 12) throw new Error(`ai_difficulty_config/${id}/action_point: expected 6..12`);
         }
         let previousMax = -1;
         for (const [id, row] of this.rankEntries()) {
@@ -143,6 +204,7 @@ export class GameTables {
         if (previousRank !== -1) throw new Error('season_ranking_reward: last rank interval must be unbounded');
     }
     hero(id: HeroId): Readonly<HeroRow> { return this.heroes[HERO_TABLE_IDS[id]]; }
+    heroPool(row: Readonly<AIRow>): readonly HeroId[] { return parseHeroPool(row.hero_pool); }
     level(level: number): Readonly<LevelRow> { return this.levels[Math.max(1, Math.min(this.maxHeroLevel, Number.isFinite(level) ? Math.floor(level) : 1))]; }
     canUpgrade(level: number): boolean { return !!this.levels[level]?.can_upgrade && !!this.levels[level + 1]; }
     private rankEntries(): [string, Readonly<RankRow>][] { return Object.entries(this.ranks).sort((a, b) => a[1].min_stars - b[1].min_stars); }

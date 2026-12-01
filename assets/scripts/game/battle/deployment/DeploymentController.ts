@@ -18,7 +18,7 @@ export interface DeploymentPorts {
     frame(stage: ReturnType<typeof aimStage> | 'overview'): void;
     spawnPoint(): Point;
     spawnToken(team: Team, hero: HeroId, point: Point, live: boolean): TokenBody;
-    botPlan(available: HeroId[]): Shot & { hero: HeroId };
+    botPlan(available: HeroId[], usedHeroes: readonly HeroId[]): Shot & { hero: HeroId };
     label(key: string, text: string): void;
     refreshHud(): void;
     cancelInput(): void;
@@ -105,7 +105,7 @@ export class DeploymentController {
                 this.cannotTurn();
                 return;
             }
-            const plan = this.ports.botPlan(available);
+            const plan = this.ports.botPlan(available, this.state.budget.used[this.state.turn]);
             if (!this.state.budget.select(this.state.turn, plan.hero)) throw new Error('Invalid bot card');
             this.state.selected = plan.hero;
             this.state.pending = this.ports.spawnToken(this.state.turn, plan.hero, this.ports.spawnPoint(), false);

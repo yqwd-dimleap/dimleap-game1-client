@@ -1,11 +1,17 @@
 import { HeroId, HEROES, RULES, Team, isDeployableHero } from '../config/PrototypeConfig';
 
-/** Each side gets six points. Cards may be reused on later turns while points remain. */
+/** Each side starts with its configured action points. Cards may be reused on later turns while points remain. */
 export class DeploymentBudget {
-    readonly remaining = [RULES.actionPoints, RULES.actionPoints];
+    readonly maximum: readonly [number, number];
+    readonly remaining: number[];
     readonly used: HeroId[][] = [[], []];
     readonly lineups: (HeroId | null)[][];
-    constructor(blue: readonly (HeroId | null)[], red: readonly (HeroId | null)[]) {
+    constructor(blue: readonly (HeroId | null)[], red: readonly (HeroId | null)[],
+        actionPoints: readonly [number, number] = [RULES.actionPoints, RULES.actionPoints]) {
+        const normalize = (value: number, fallback: number): number =>
+            Number.isFinite(value) ? Math.max(6, Math.min(12, Math.floor(value))) : fallback;
+        this.maximum = [normalize(actionPoints[0], RULES.actionPoints), normalize(actionPoints[1], RULES.actionPoints)];
+        this.remaining = [this.maximum[0], this.maximum[1]];
         this.lineups = [blue, red].map(lineup => lineup.slice(0, 5).map(id => id && isDeployableHero(id) ? id : null));
     }
     canAfford(team: Team, hero: HeroId): boolean {

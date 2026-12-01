@@ -20,7 +20,7 @@ export class RemoteContentPrewarm {
     static startAfterHome(app: GameApp, shouldRun: () => boolean): void {
         if (this.requested) return;
         this.requested = true;
-        this.run(app, 1200, shouldRun);
+        this.run(app, 0, shouldRun);
     }
 
     static start(app: GameApp, delayMs = 500, shouldRun: () => boolean = () => true): void {
@@ -35,6 +35,8 @@ export class RemoteContentPrewarm {
             if (delayMs > 0) await new Promise<void>(resolve => setTimeout(resolve, delayMs));
             if (!shouldRun()) return;
             console.info('[RemotePrewarm] targeted remote prewarm begin');
+            console.info(`[RemotePrewarm] config prewarm begin (${this.configBundles.length}): ` +
+                this.configBundles.join(', '));
             await Promise.all(this.configBundles.map(async name => {
                 if (this.ready.has(name)) return;
                 try {
@@ -45,6 +47,13 @@ export class RemoteContentPrewarm {
                     console.warn(`[RemotePrewarm] remote bundle config prewarm failed: ${name}`, error);
                 }
             }));
+            const readyConfigs = this.configBundles.filter(name => this.ready.has(name));
+            const missingConfigs = this.configBundles.filter(name => !this.ready.has(name));
+            console.info(`[RemotePrewarm] config prewarm complete ` +
+                `(${readyConfigs.length}/${this.configBundles.length}): ${readyConfigs.join(', ')}`);
+            if (missingConfigs.length > 0) {
+                console.warn(`[RemotePrewarm] config prewarm unavailable: ${missingConfigs.join(', ')}`);
+            }
             if (!shouldRun()) return;
             const lineup = app.heroes.snapshot().lineup.filter((id): id is NonNullable<typeof id> => !!id);
             const heroIds = Array.from(new Set([...lineup, ...STARTER_LINEUP]));

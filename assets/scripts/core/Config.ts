@@ -1,5 +1,8 @@
 import { DEBUG, EDITOR, PREVIEW } from 'cc/env';
 
+/** Local joint debugging may use loopback or an RFC1918 LAN address, never a public HTTP endpoint. */
+const DEVELOPMENT_HTTP_URL = /^http:\/\/(?:(?:localhost|127\.0\.0\.1|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})(?::\d+)?|\[::1\](?::\d+)?)(?:\/|$)/;
+
 export interface BundleDefinition {
     delivery: 'subpackage' | 'remote';
     priority: number;
@@ -28,10 +31,10 @@ export function parseConfig(value: unknown): AppConfig {
         const url = c.remoteBaseUrl[key];
         if (typeof url !== 'string' || (url && !/^https:\/\//.test(url))) throw new Error(`Invalid CDN URL: ${key}`);
     }
-    const localDevelopmentApi = DEBUG && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(c.apiBaseUrl);
+    const localDevelopmentApi = DEBUG && DEVELOPMENT_HTTP_URL.test(c.apiBaseUrl);
     if (c.apiBaseUrl && !/^https:\/\//.test(c.apiBaseUrl) && !localDevelopmentApi) throw new Error('API requires HTTPS');
     if (c.devApiBaseUrl !== undefined && (typeof c.devApiBaseUrl !== 'string' ||
-        (c.devApiBaseUrl && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(c.devApiBaseUrl))))
+        (c.devApiBaseUrl && !DEVELOPMENT_HTTP_URL.test(c.devApiBaseUrl))))
         throw new Error('Invalid development API URL');
     if (!c.bundles || typeof c.bundles !== 'object' || Array.isArray(c.bundles)) throw new Error('Missing bundle manifest');
     const visited = new Set<string>(), visiting = new Set<string>();

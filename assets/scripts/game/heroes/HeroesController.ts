@@ -1,4 +1,4 @@
-import { _decorator, Component, isValid, Prefab, screen, SpriteFrame, sp } from 'cc';
+import { _decorator, Button, Component, instantiate, isValid, Node, Prefab, screen, SpriteFrame, sp } from 'cc';
 import { ResourceScope } from '../../core/ResourceScope';
 import { BUNDLES } from '../../core/Bundles';
 import { HeroCollectionPanel } from '../../ui/heroes/HeroCollectionPanel';
@@ -9,16 +9,24 @@ import type { ModalPresenter } from '../../ui/common/ModalHost';
 import type { HeroCardArt } from '../../ui/heroes/HeroCardView';
 import { loadHeroCardFrame } from '../../ui/heroes/HeroCardFrame';
 import { BATTLE_TROOP_PATHS, combatBundleForAssetPath } from '../battle/BattleContent';
-import { GM_VISIBLE } from '../../core/Gm';
+import { HeroBattleGMPanel } from '../battle/presentation/HeroBattleGMPanel';
+import { GameApp } from '../GameApp';
+import { ToastService } from '../../ui/common/ToastService';
 
 /** Adapts the existing collection UI to a sibling main page. */
 @_decorator.ccclass('HeroesController')
 export class HeroesController extends Component {
+    @_decorator.property(Prefab)
+    heroGMPrefab: Prefab | null = null;
     private panel?: HeroCollectionPanel;
     private resources?: ResourceScope;
     private modals?: ModalPresenter;
+    private heroGMRoot?: Node;
+    private heroGMScope?: ResourceScope;
+    private heroGMOpening = false;
     private disposed = false;
     private readonly relayout = (): void => { this.panel?.layout(); };
+    private readonly onHeroGMClick = (): void => { void this.openHeroGMPanel(); };
 
     onEnable(): void {
         screen.on('window-resize', this.onWindowResize, this);
@@ -61,14 +69,51 @@ export class HeroesController extends Component {
             },
         }, modals);
         panel.setVisualAssets(presentation.icons, presentation.cardArt);
-        const heroGMButton = this.node.getChildByName('btn_hero_gm');
-        if (heroGMButton) heroGMButton.active = false;
-        if (GM_VISIBLE) console.warn('[Heroes] HeroBattleGM is excluded from production bundles');
+        const heroGMButton = this.node.getChildByName('btn_hero_gm')?.getComponent(Button);
+        if (heroGMButton) {
+            heroGMButton.node.off(Button.EventType.CLICK, this.onHeroGMClick, this);
+            heroGMButton.node.on(Button.EventType.CLICK, this.onHeroGMClick, this);
+        }
         // Interaction overlays are secondary to the visible roster and stay off the entry path.
         this.scheduleOnce(() => {
             if (this.disposed || this.panel !== panel) return;
             void panel.warmOverlays().catch(error => console.warn('[Heroes] optional interaction UI load failed:', error));
         }, 0);
+    }
+    private async openHeroGMPanel(): Promise<void> {
+        if (this.heroGMOpening || (this.heroGMRoot && isValid(this.heroGMRoot, true))) return;
+        if (!this.heroGMPrefab) {
+            ToastService.show('英雄GM预制体未绑定');
+            return;
+        }
+        this.heroGMOpening = true;
+        const scope = GameApp.instance.res.createScope('hero-gm');
+        let node: Node | undefined;
+        try {
+            node = instantiate(this.heroGMPrefab);
+            this.heroGMRoot = node;
+            this.heroGMScope = scope;
+            const panel = node.getComponent(HeroBattleGMPanel);
+            if (!panel) throw new Error('HeroBattleGM requires HeroBattleGMPanel');
+            if (this.disposed || !this.modals) throw new Error('Heroes page is no longer active');
+            this.modals.open(node, { closed: () => this.releaseHeroGMPanel(node!) });
+            await panel.initialize(scope, () => this.modals?.close(node!));
+        } catch (error) {
+            console.error('[Heroes] HeroBattleGM failed to open', error);
+            if (node) this.releaseHeroGMPanel(node, true);
+            ToastService.show(`英雄GM打开失败：${error instanceof Error ? error.message : String(error)}`);
+        } finally {
+            this.heroGMOpening = false;
+        }
+    }
+    private releaseHeroGMPanel(node: Node, close = false): void {
+        if (close) this.modals?.close(node);
+        if (this.heroGMRoot === node) {
+            this.heroGMRoot = undefined;
+            this.heroGMScope?.dispose();
+            this.heroGMScope = undefined;
+        }
+        if (isValid(node, true)) node.destroy();
     }
     private async loadPresentation(resources: ResourceScope): Promise<{ icons: (SpriteFrame | null)[]; cardArt?: HeroCardArt }> {
         const icons = await Promise.all(DEPLOYABLE_HERO_IDS.map(async id => {
@@ -105,6 +150,9 @@ export class HeroesController extends Component {
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true;
+        const heroGMButton = this.node.getChildByName('btn_hero_gm')?.getComponent(Button);
+        heroGMButton?.node.off(Button.EventType.CLICK, this.onHeroGMClick, this);
+        if (this.heroGMRoot) this.releaseHeroGMPanel(this.heroGMRoot, true);
         this.panel?.destroy();
         this.panel = undefined;
         this.resources = undefined;

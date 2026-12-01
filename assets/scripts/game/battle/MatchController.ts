@@ -1,4 +1,5 @@
 import { BattleHUDView } from './presentation/BattleHUDView';
+import { GameTables } from '../../model/config/GameTables';
 import type { AIRow } from '../../model/config/GameTables';
 import { MatchView } from './presentation/MatchView';
 import { VSView } from './presentation/VSView';
@@ -70,7 +71,7 @@ export class MatchController extends Component {
         updateIngress: () => this.updateTokenIngress(), pullLimit: () => this.pullLimit(), aim: (dx, dy) => this.aim(dx, dy),
         finishShot: () => this.finishShot(), beginCombat: () => this.beginCombat(), frame: stage => this.camera?.frame(stage),
         spawnPoint: () => this.spawnPoint(), spawnToken: (team, hero, point, live) => this.spawnToken(team, hero, point, live),
-        botPlan: available => this.botPlan(available), label: (key, value) => this.label(key, value), refreshHud: () => this.refreshHud(),
+        botPlan: (available, usedHeroes) => this.botPlan(available, usedHeroes), label: (key, value) => this.label(key, value), refreshHud: () => this.refreshHud(),
         cancelInput: () => this.throwInput?.cancel(), blocked: () => this.paused || this.gmVisible,
         introReady: () => this.hud.introReady,
         launch: (token, shot) => {
@@ -81,6 +82,7 @@ export class MatchController extends Component {
         reinforce: point => {
             // One readable reveal accent even when several bases reinforce together.
             AudioService.play('cardUncover', .58, 120);
+            AudioService.play('increaseNumber', 1, 120);
             this.deploymentFx?.reinforce(point);
         },
         prepareTurn: () => this.prepareTurn(), snapshot: () => this.getSnapshot(),
@@ -159,6 +161,7 @@ export class MatchController extends Component {
     private seriesFinalized = false;
     private battlePause?: BattlePauseView;
     private matchStage = 'matching';
+    private lastDrawSoundPoint?: Point;
     private tutorialGuide?: NewbieGuideView;
     private tutorialStage: 'none' | 'welcome' | 'select' | 'shoot-prompt' | 'shoot' | 'done' = 'none';
     private readonly beginNextRound = (): void => {
@@ -224,10 +227,14 @@ export class MatchController extends Component {
             this.battleDifficulty = Object.freeze({
                 name: difficulty.name,
                 enemy_hero_level: difficulty.enemyHeroLevel,
+                hero_pool: difficulty.heroPool.join('|'),
                 aim_error_deg: difficulty.aimErrorDeg,
                 power_error_ratio: difficulty.powerErrorRatio,
-                bonus_zone_weight: difficulty.bonusZoneWeight,
+                zone_base: difficulty.zoneBase,
+                zone_bonus_points: difficulty.zoneBonusPoints,
+                contest_zone_bonus: difficulty.contestZoneBonus,
                 displace_enemy_weight: difficulty.displaceEnemyWeight,
+                action_point: difficulty.actionPoint ?? RULES.actionPoints,
             });
             const match = app.battleMatch ?? (app.battleMatch = createBattleMatch(Math.random, Date.now(), app.profile));
             if (tutorialBattle) match.red = { nickname: '新手训练师', avatar: 2 };
@@ -500,7 +507,8 @@ export class MatchController extends Component {
         this.levels = {};
         for (const id of HERO_IDS) this.levels[id] = tutorialBattle ? 1 : profile.heroes[id].level;
         const lineup = tutorialBattle ? STARTER_LINEUP : profile.lineup;
-        this.session.budget = new DeploymentBudget(lineup, STARTER_LINEUP);
+        const redLineup = tutorialBattle ? STARTER_LINEUP : GameTables.current.heroPool(this.enemyAI);
+        this.session.budget = new DeploymentBudget(lineup, redLineup, [RULES.actionPoints, this.enemyAI.action_point]);
         this.session.mode = mode; this.session.turn = startingTeam; this.session.phase = 'overview'; this.session.timer = 0;
         AudioService.stopMusic();
         AudioService.play('roundStart', .68, 0);
@@ -574,11 +582,11 @@ export class MatchController extends Component {
         }
         if (this.session.phase === 'settling') this.session.shotDeadline = this.session.timer + shotWaitLimit(this.movingSpeedEnvelope());
         if (this.session.mode === 'battle' && this.session.turn === 1 && this.session.pending && (this.session.phase === 'ai' || this.session.phase === 'framing')) {
-            this.session.lastBotPlan = this.botPlan([this.session.pending.hero]);
+            this.session.lastBotPlan = this.botPlan([this.session.pending.hero], this.session.budget.used[1]);
             this.session.timer = 0;
         }
     }
-    private botPlan(available: HeroId[]): Shot & { hero: HeroId } {
+    private botPlan(available: HeroId[], usedHeroes: readonly HeroId[] = []): Shot & { hero: HeroId } {
         const sling = this.sling(), transform = this.board.getComponent(UITransform)!;
         try {
             return planBotShot(this.spawnPoint(), this.deployment(), available, this.session.turn, this.session.zones, {
@@ -588,7 +596,7 @@ export class MatchController extends Component {
                     sling.aimPull(pull, this.pullLimit());
                     return transform.convertToNodeSpaceAR(sling.mountedWorldPosition(this.tokenMountHeight));
                 },
-            }, this.enemyAI, Math.random, this.session.obstacles);
+            }, this.enemyAI, Math.random, this.session.obstacles, usedHeroes);
         } finally { sling.reset(); }
     }
     private get tokenMountHeight(): number {
@@ -628,6 +636,7 @@ export class MatchController extends Component {
     private availableCards(): HeroId[] { return this.deploymentFlow.availableCards(); }
     private selectHero(hero: HeroId): void {
         const selecting = this.session.phase === 'selecting';
+        this.lastDrawSoundPoint = undefined;
         this.deploymentFlow.selectHero(hero);
         if (selecting && this.session.phase === 'framing') {
             this.beginTutorialShoot();
@@ -635,7 +644,12 @@ export class MatchController extends Component {
     }
     private aim(dx: number, dy: number): void {
         if (!this.session.pending || (this.session.phase !== 'ready' && this.session.phase !== 'ai')) return;
-        AudioService.play('slingDraw', .42, 850);
+        const previous = this.lastDrawSoundPoint;
+        const movement = previous ? Math.hypot(dx - previous.x, dy - previous.y) : Math.hypot(dx, dy);
+        if (movement >= 8) {
+            AudioService.play('slingDraw', .42, 850);
+            this.lastDrawSoundPoint = { x: dx, y: dy };
+        }
         this.clearAim(false);
         const pull = this.pullToken(dx, dy);
         const shot = shotFromDrag(pull.x, pull.y, this.session.turn, this.pullLimit());
@@ -665,6 +679,7 @@ export class MatchController extends Component {
 
     private release(dx: number, dy: number): void {
         if (this.session.phase !== 'ready' || !this.session.pending || this.paused || this.gmVisible) return;
+        this.lastDrawSoundPoint = undefined;
         const pull = this.pullToken(dx, dy);
         const shot = shotFromDrag(pull.x, pull.y, this.session.turn, this.pullLimit());
         if (shot && !canEnterArena(this.session.pending.node.position, shot)) {
@@ -991,7 +1006,8 @@ export class MatchController extends Component {
         return {
             matchStage: this.matchStage, hand: this.session.hand, revision: this.revision, mode: this.session.mode, phase: this.session.phase, turn: this.session.turn, selected: this.session.selected,
             series: { round: this.series.currentRound, startingTeam: this.series.startingTeam, score: this.series.score, lives: this.series.lives, complete: this.series.complete, winner: this.series.winner },
-            used: this.session.budget.used.map(h => h.slice()), actionPoints: this.session.budget.remaining.slice(), lineup: this.session.budget.lineups, pending: this.session.pending?.snapshot() ?? null,
+            used: this.session.budget.used.map(h => h.slice()), actionPoints: this.session.budget.remaining.slice(),
+            actionPointLimits: this.session.budget.maximum.slice(), lineup: this.session.budget.lineups, pending: this.session.pending?.snapshot() ?? null,
             tokens: this.deployment().map(t => ({
                 ...t,
                 bonus: bonusAt(t, this.session.zones, RULES.tokenRadius, RULES.zoneContactDepth)

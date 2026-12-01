@@ -34,8 +34,7 @@ outputs/
 tests/
 tools/
 
-excel/
-extensions/
+extensions/*
 funplay-cocos-mcp.config.json
 
 .DS_Store

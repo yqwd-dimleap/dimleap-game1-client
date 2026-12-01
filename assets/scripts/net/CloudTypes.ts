@@ -20,10 +20,14 @@ export interface CloudDifficulty {
     difficultyId: number;
     name: string;
     enemyHeroLevel: number;
+    heroPool: readonly number[];
     aimErrorDeg: number;
     powerErrorRatio: number;
-    bonusZoneWeight: number;
+    zoneBase: number;
+    zoneBonusPoints: number;
+    contestZoneBonus: number;
     displaceEnemyWeight: number;
+    actionPoint: number;
 }
 export interface CloudBattleStart {
     battleId: string;

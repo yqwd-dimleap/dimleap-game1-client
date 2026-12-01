@@ -13,6 +13,7 @@ export const AUDIO_CLIPS = {
     // —— 界面交互 ——
     button: 'button_click_2',           // 通用按钮点击（AudioService.playButton）
     cardUncover: 'card_uncover',        // 卡牌翻开
+    increaseNumber: 'increase_number',  // 英雄数量增加
 
     // —— 弹窗 ——
     popupShow: 'popup_show',            // 弹窗出现
@@ -41,7 +42,8 @@ export const AUDIO_CLIPS = {
     slingRelease: 'sling_release',      // 弹弓释放
     slingRotation: 'sling_rotation',    // 弹弓旋转瞄准
     resolutionShot: 'resolution_projectile_shot', // 结算阶段投射物发射
-    archerAttackOne: 'archer_attack_1', // 局数结算射箭动作
+    archerAttackOne: 'archer_attack_1', // 局数结算逐箭生成
+    roudVs: 'roud_vs',                  // 局数结算射箭
     wingSwing: 'wing_swing_normal',     // 翅膀挥动（旋风类攻击）
 
     // —— 音乐 ——
@@ -80,6 +82,7 @@ const SLING_DRAW = ['sling_draw_1', 'sling_draw_2', 'sling_draw_3', 'sling_draw_
 export const AUDIO_CUES = {
     button: [AUDIO_CLIPS.button],                             // 任意按钮点击
     cardUncover: [AUDIO_CLIPS.cardUncover],                   // 战斗中翻开卡牌
+    increaseNumber: [AUDIO_CLIPS.increaseNumber],              // 战斗增益数量增加
     popupOpen: [AUDIO_CLIPS.popupShow],                       // 弹窗打开（详情类弹窗）
     popupShow: [AUDIO_CLIPS.show, AUDIO_CLIPS.popupShow],     // 弹窗展示/回合战平提示
     rewardClaim: [AUDIO_CLIPS.rewardClaim],                   // 领取奖励
@@ -104,7 +107,8 @@ export const AUDIO_CUES = {
     attackHeavy: ATTACK_HEAVY,                                // 重武器攻击
     attackDagger: ATTACK_DAGGER,                              // 匕首攻击
     attackArcher: ATTACK_ARCHER,                              // 弓弩攻击
-    archerAttackOne: [AUDIO_CLIPS.archerAttackOne],            // 局数结算射箭
+    archerAttackOne: [AUDIO_CLIPS.archerAttackOne],            // 局数结算逐箭生成
+    roudVs: [AUDIO_CLIPS.roudVs],                              // 局数结算射箭
     attackWhoosh: [...WHOOSH, AUDIO_CLIPS.wingSwing],         // 法术/旋风类挥击
     attackShoot: [...WYRM_SHOOT, AUDIO_CLIPS.resolutionShot], // 投射物攻击
     impact: IMPACT,                                           // 普通命中

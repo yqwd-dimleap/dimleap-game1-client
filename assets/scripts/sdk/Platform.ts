@@ -5,10 +5,20 @@ export interface HttpOptions {
     headers?: Record<string, string>;
     timeoutMs?: number;
 }
+export interface PlatformLoginOptions {
+    /** Ask the mini-game host to show its account authorization flow when needed. */
+    force?: boolean;
+}
 export class PlatformRequestError extends Error {
     constructor(readonly statusCode: number, readonly response: unknown) {
         super(`HTTP ${statusCode}`);
         this.name = 'PlatformRequestError';
+    }
+}
+export class PlatformLoginError extends Error {
+    constructor(readonly code: string, message: string) {
+        super(message);
+        this.name = 'PlatformLoginError';
     }
 }
 export interface Platform {
@@ -17,18 +27,63 @@ export interface Platform {
     request<T>(url: string, options: HttpOptions): Promise<T>;
 }
 export interface MiniGameHost {
-    login(options: { success: (result: { code?: string }) => void; fail: (error: unknown) => void }): void;
+    login(options: PlatformLoginOptions & {
+        success: (result: { code?: string; anonymousCode?: string; isLogin?: boolean }) => void;
+        fail: (error: unknown) => void;
+    }): void;
     request(options: { url: string; method: string; data?: unknown; header: Record<string, string>; timeout: number;
         success: (result: { statusCode: number; data: unknown }) => void; fail: (error: unknown) => void }): void;
 }
+const LOGIN_TIMEOUT_MS = 20000;
+
+function providerLabel(kind: 'wx' | 'tt'): string {
+    return kind === 'tt' ? '抖音' : '微信';
+}
+
+function loginFailure(kind: 'wx' | 'tt', error: unknown): PlatformLoginError {
+    const value = error as { errMsg?: unknown; errCode?: unknown; errNo?: unknown };
+    const detail = typeof value?.errMsg === 'string' ? value.errMsg : '';
+    if (/cancel|deny|denied|拒绝|取消/i.test(detail)) {
+        return new PlatformLoginError('PLATFORM_LOGIN_CANCELLED', `${providerLabel(kind)}登录已取消`);
+    }
+    if (/not\s*support|unsupported|不支持/i.test(detail)) {
+        return new PlatformLoginError('PLATFORM_LOGIN_UNSUPPORTED', `当前${providerLabel(kind)}版本不支持登录，请升级后重试`);
+    }
+    return new PlatformLoginError('PLATFORM_LOGIN_FAILED', `${providerLabel(kind)}登录失败，请重试`);
+}
+
 export abstract class MiniGamePlatform implements Platform {
     abstract readonly kind: 'wx' | 'tt';
     constructor(private host: MiniGameHost) {}
-    login(): Promise<{ code: string }> {
-        return new Promise((resolve, reject) => this.host.login({
-            success: result => result.code ? resolve({ code: result.code }) : reject(new Error('Platform login returned no code')),
-            fail: reject,
-        }));
+    login(options: PlatformLoginOptions = {}): Promise<{ code: string }> {
+        return new Promise((resolve, reject) => {
+            let settled = false;
+            const finish = (callback: () => void): void => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                callback();
+            };
+            const fail = (error: unknown): void => finish(() => reject(loginFailure(this.kind, error)));
+            const timer = setTimeout(() => finish(() => reject(new PlatformLoginError(
+                'PLATFORM_LOGIN_TIMEOUT',
+                `${providerLabel(this.kind)}登录超时，请重试`,
+            ))), LOGIN_TIMEOUT_MS);
+            try {
+                this.host.login({
+                    ...options,
+                    success: result => finish(() => result.code
+                        ? resolve({ code: result.code })
+                        : reject(new PlatformLoginError(
+                            'PLATFORM_LOGIN_NO_CODE',
+                            `${providerLabel(this.kind)}未返回登录凭证，请授权后重试`,
+                        ))),
+                    fail,
+                });
+            } catch (error) {
+                fail(error);
+            }
+        });
     }
     request<T>(url: string, options: HttpOptions): Promise<T> {
         return new Promise<T>((resolve, reject) => this.host.request({ url, method: options.method, data: options.body,

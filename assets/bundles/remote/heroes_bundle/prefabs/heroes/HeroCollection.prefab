@@ -3011,7 +3011,7 @@
         "__id__": 127
       }
     ],
-    "_active": false,
+    "_active": true,
     "_components": [
       {
         "__id__": 133
@@ -3539,6 +3539,10 @@
     "_enabled": true,
     "__prefab": {
       "__id__": 153
+    },
+    "heroGMPrefab": {
+      "__uuid__": "4f91953d-8fce-48c8-8441-604f7aa8dbb6",
+      "__expectedType__": "cc.Prefab"
     },
     "_id": ""
   },

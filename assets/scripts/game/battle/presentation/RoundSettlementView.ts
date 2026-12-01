@@ -48,7 +48,10 @@ export class RoundSettlementView extends Component {
 
         this.nodes.at('BluePlayer2', PlayerBadgeView).render(match.blue, avatars[match.blue.avatar - 1]);
         this.nodes.at('RedPlayer2', PlayerBadgeView).render(match.red, avatars[match.red.avatar - 1]);
-        this.prepareRoundIcons(livesBeforeRound(lives, winner, maxLives), winner, 1, maxLives);
+        const roundLives = livesBeforeRound(lives, winner, maxLives);
+        const targetRound = winner === 'draw' ? 1 :
+            Math.max(1, Math.min(maxLives, roundLives[winner === 0 ? 1 : 0]));
+        this.prepareRoundIcons(roundLives, winner, targetRound, maxLives);
 
         const background = this.nodes.at('background_ani', sp.Skeleton);
         background.node.active = true;
@@ -64,8 +67,8 @@ export class RoundSettlementView extends Component {
         if (request !== this.playRequest || !isValid(this, true)) return;
 
         if (winner !== 'draw') {
-            const volley = this.fireWinnerVolley(winner);
-            const hit = this.playWinnerHit(winner);
+            const volley = this.fireWinnerVolley(winner, targetRound);
+            const hit = this.playWinnerHit(winner, targetRound);
             await Promise.all([volley, hit]);
             if (request !== this.playRequest || !isValid(this, true)) return;
         } else {
@@ -77,7 +80,9 @@ export class RoundSettlementView extends Component {
             this.move(red, redHome, .5),
         ]);
         if (request !== this.playRequest || !isValid(this, true)) return;
-        await this.playClip(background, 'di_3', false);
+        const closingAnimation = this.playClip(background, 'di_3', false);
+        AudioService.play('roudVs', 1, 0);
+        await closingAnimation;
         if (request !== this.playRequest || !isValid(this, true)) return;
         this.clearArrows();
         this.node.active = false;
@@ -110,21 +115,21 @@ export class RoundSettlementView extends Component {
         }
     }
 
-    private async fireWinnerVolley(winner: Team): Promise<void> {
+    private async fireWinnerVolley(winner: Team, targetRound: number): Promise<void> {
         const request = this.playRequest;
         const winnerPlayer = winner === 0 ? 'BluePlayer2' : 'RedPlayer2';
         const loserPlayer = winner === 0 ? 'RedPlayer2' : 'BluePlayer2';
         const arrowName = winner === 0 ? 'blue_arrow' : 'red_arrow';
         const source = this.localPosition(this.nodes.path(`${winnerPlayer}/avatar_sprite`));
-        const target = this.localPosition(this.nodes.path(`${loserPlayer}/ani_round_1`));
+        const target = this.localPosition(this.nodes.path(`${loserPlayer}/ani_round_${targetRound}`));
         const template = this.nodes.path(arrowName);
         const flights: Promise<void>[] = [];
         for (let index = 0; index < RoundSettlementView.ARROW_COUNT; index++) {
             if (index > 0) await this.wait(RoundSettlementView.ARROW_INTERVAL);
             if (request !== this.playRequest || !isValid(this, true)) return;
-            AudioService.play('archerAttackOne', 1, 0);
             const lane = index - (RoundSettlementView.ARROW_COUNT - 1) / 2;
             const node = instantiate(template);
+            AudioService.play('archerAttackOne', 1, 0);
             this.node.addChild(node);
             this.setLayer(node, this.node.layer);
             const start = new Vec3(source.x + lane * 34, source.y - Math.abs(lane) * 11);
@@ -168,13 +173,13 @@ export class RoundSettlementView extends Component {
         await Promise.all(flights);
     }
 
-    private async playWinnerHit(winner: Team): Promise<void> {
+    private async playWinnerHit(winner: Team, targetRound: number): Promise<void> {
         const request = this.playRequest;
         await this.wait(RoundSettlementView.ARROW_FLIGHT);
         if (request !== this.playRequest || !isValid(this, true)) return;
         const loserPlayer = winner === 0 ? 'RedPlayer2' : 'BluePlayer2';
         const skin = winner === 0 ? 'hong' : 'lan';
-        const hit = this.nodes.at(`${loserPlayer}/ani_round_1`, sp.Skeleton);
+        const hit = this.nodes.at(`${loserPlayer}/ani_round_${targetRound}`, sp.Skeleton);
         hit.node.active = true;
         hit.setSkin(skin);
         hit.paused = false;

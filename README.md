@@ -67,6 +67,12 @@ npm run stage:tt
 
 编辑器 Game View 与浏览器预览会自动改用 `app.json` 的 `devApiBaseUrl`（默认 `http://127.0.0.1:3000/api/v1`），真机构建和小游戏包始终使用 `apiBaseUrl`。预览需要连正式服时把 `devApiBaseUrl` 置空；该字段只接受 `127.0.0.1`/`localhost` 的 HTTP 地址。
 
+## 平台登录
+
+微信小游戏使用 `wx.login()`，抖音小游戏使用带授权流程的 `tt.login({ force: true })`。
+客户端只向 `POST /api/v1/auth/login` 提交一次性 `code`，服务端再使用 `.env` 中的
+AppID/AppSecret 调用平台 `code2session`。平台密钥、`session_key` 和原始登录响应不得写入客户端配置或构建产物。
+
 ## 远程资源版本目录
 
 远程包使用不可变版本目录，禁止用新构建覆盖线上同名目录。CDN 结构如下：
