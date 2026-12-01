@@ -3,7 +3,7 @@ import { SceneFlow } from './game/SceneFlow';
 import { LoadingPanel } from './ui/loading/LoadingPanel';
 import { GameApp } from './game/GameApp';
 import { StartupTrace } from './core/StartupTrace';
-import { HOME_READY_EVENT, StartupFlow } from './game/StartupFlow';
+import { HOME_READY_EVENT, LOBBY_VISIBLE_EVENT, StartupFlow } from './game/StartupFlow';
 import { ToastService } from './ui/common/ToastService';
 import { DEBUG } from 'cc/env';
 const { ccclass } = _decorator;
@@ -71,6 +71,7 @@ export class BootController extends Component {
             if (!this.isValid) return;
             await this.loading.finish('加载完成');
             this.loading.hide();
+            game.emit(LOBBY_VISIBLE_EVENT);
             this.node.destroy();
         }
         catch (error) {

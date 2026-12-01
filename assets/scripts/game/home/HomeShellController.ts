@@ -54,7 +54,11 @@ export class HomeShellController extends Component {
                     controller.waiting = visible => this.shell?.setWaiting(visible);
                     controller.report = message => this.shell?.status(message);
                     await controller.initialize(scope, modals);
-                    return { destroy: () => controller.dispose() };
+                    return {
+                        show: () => controller.show(),
+                        hide: () => controller.hide(),
+                        destroy: () => controller.dispose(),
+                    };
                 } },
                 heroes: { bundle: BUNDLES.heroes, path: 'prefabs/heroes/HeroCollection', create: async (root, scope) => {
                     const controller = root.getComponent(HeroesController);

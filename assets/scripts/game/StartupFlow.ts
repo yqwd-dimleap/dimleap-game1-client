@@ -1,5 +1,6 @@
 export interface StartupProgress { progress: number; message: string }
 export const HOME_READY_EVENT = 'rune:home-ready';
+export const LOBBY_VISIBLE_EVENT = 'rune:lobby-visible';
 export interface StartupPorts {
     initialize(): Promise<void>;
     checkVersion(): Promise<void>;
