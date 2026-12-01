@@ -5,9 +5,11 @@ import { ModalPresenter } from '../../ui/common/ModalHost';
 import { SetUpView } from '../../ui/main/SetUpView';
 import { AvatarSetUpView } from '../../ui/main/AvatarSetUpView';
 import { NickNameModifyView } from '../../ui/main/NickNameModifyView';
+import { SidebarView } from '../../ui/main/SidebarView';
+import { canUseSidebarEntry } from '../../sdk/Platform';
 import { GameApp } from '../GameApp';
 
-type Page = 'SetUpView' | 'AvatarSetUpView' | 'NickNameModifyView';
+type Page = 'SetUpView' | 'AvatarSetUpView' | 'NickNameModifyView' | 'SidebarView';
 interface Entry { scope: ResourceScope; node?: Node; closed: boolean }
 
 /** Owns dynamically loaded settings modals, drafts and their resource lifetimes. */
@@ -28,6 +30,13 @@ export class PlayerSettingsController {
         });
     }
     open(): void { void this.openPage('SetUpView'); }
+    openSidebar(): void {
+        if (!canUseSidebarEntry(this.app.platform.kind)) {
+            this.report('侧边栏福利仅支持抖音小游戏或 Web 本地预览');
+            return;
+        }
+        void this.openPage('SidebarView');
+    }
     private async openPage(page: Page, parent?: Entry): Promise<void> {
         if (this.disposed || this.entries.has(page) || parent?.closed) return;
         const entry: Entry = { scope: this.app.res.createScope(`player-settings:${page}`), closed: false };
@@ -56,13 +65,21 @@ export class PlayerSettingsController {
                     if (saved) close();
                     return saved;
                 });
-            } else {
+            } else if (page === 'NickNameModifyView') {
                 const view = node.getComponent(NickNameModifyView);
                 if (!view) throw new Error('NickNameModifyView requires NickNameModifyView component');
                 view.initialize(profile.nickname, close, async nickname => {
                     const saved = await this.app.updateProfile({ nickname });
                     if (saved) close();
                     return saved;
+                });
+            } else {
+                const view = node.getComponent(SidebarView);
+                if (!view) throw new Error('SidebarView requires SidebarView component');
+                view.initialize(close, {
+                    load: () => this.app.loadSidebarState(),
+                    enter: () => this.app.enterDouyinSidebar(),
+                    claim: () => this.app.claimSidebarReward(),
                 });
             }
             const bounds = node.getChildByName('bg');

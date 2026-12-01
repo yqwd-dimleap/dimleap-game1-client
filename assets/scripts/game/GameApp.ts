@@ -10,8 +10,10 @@ import { Api } from '../net/Api';
 import { CloudClient } from '../net/CloudClient';
 import type {
     CloudBattleResult, CloudBattleStart, CloudBootstrap, CloudHeroMutation, CloudLeaderboard, CloudMeritClaim,
+    CloudSidebarClaim, CloudSidebarState,
 } from '../net/CloudTypes';
 import { createPlatform } from '../sdk/PlatformFactory';
+import { isSidebarPlatform } from '../sdk/Platform';
 import { MemoryGuard } from '../sdk/MemoryGuard';
 import { bindCoinWallet } from '../ui/main/PlayerGoldView';
 import { StartupTrace } from '../core/StartupTrace';
@@ -181,6 +183,27 @@ export class GameApp {
     async refreshBootstrap(): Promise<void> {
         const state = await this.cloud.bootstrap();
         this.applyBootstrap(state);
+    }
+
+    async loadSidebarState(): Promise<CloudSidebarState> {
+        return this.cloud.request<CloudSidebarState>('/sidebar/state');
+    }
+
+    async enterDouyinSidebar(): Promise<CloudSidebarState> {
+        if (this.platform.kind === 'web') {
+            // Browser preview keeps local reward-flow testing deterministic.
+            await new Promise(resolve => setTimeout(resolve, 250));
+        } else {
+            if (!isSidebarPlatform(this.platform)) throw new Error('当前平台不支持抖音侧边栏');
+            await this.platform.openSidebar();
+        }
+        return this.cloud.request<CloudSidebarState>('/sidebar/entered', { method: 'POST' });
+    }
+
+    async claimSidebarReward(): Promise<CloudSidebarClaim> {
+        const result = await this.cloud.request<CloudSidebarClaim>('/sidebar/reward/claim', { method: 'POST' });
+        this.heroes.applyCloud({ ...this.heroes.snapshot(), coins: result.coins });
+        return result;
     }
 
     async updateProfile(patch: { nickname?: string; avatarId?: number }): Promise<boolean> {

@@ -79,3 +79,15 @@ export interface CloudMeritClaim {
     granted: { itemId: number; name: string; amount: number; heroKey?: string }[];
     claimedMilestoneIds: string[];
 }
+export type CloudSidebarButtonState = 'enter' | 'get' | 'no';
+export interface CloudSidebarState {
+    date: string;
+    state: CloudSidebarButtonState;
+    entered: boolean;
+    claimed: boolean;
+    rewardCoins: number;
+}
+export interface CloudSidebarClaim extends CloudSidebarState {
+    duplicate: boolean;
+    coins: number;
+}

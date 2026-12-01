@@ -26,6 +26,9 @@ export interface Platform {
     login(): Promise<{ code: string }>;
     request<T>(url: string, options: HttpOptions): Promise<T>;
 }
+export interface SidebarPlatform extends Platform {
+    openSidebar(): Promise<void>;
+}
 export interface MiniGameHost {
     login(options: PlatformLoginOptions & {
         success: (result: { code?: string; anonymousCode?: string; isLogin?: boolean }) => void;
@@ -33,6 +36,10 @@ export interface MiniGameHost {
     }): void;
     request(options: { url: string; method: string; data?: unknown; header: Record<string, string>; timeout: number;
         success: (result: { statusCode: number; data: unknown }) => void; fail: (error: unknown) => void }): void;
+    checkScene?(options: { scene: string; success: (result: { isExist: boolean }) => void; fail: (error: unknown) => void }): void;
+    navigateToScene?(options: { scene: string; success: () => void; fail: (error: unknown) => void }): void;
+    onShow?(callback: (options: { scene?: string }) => void): void;
+    offShow?(callback: (options: { scene?: string }) => void): void;
 }
 const LOGIN_TIMEOUT_MS = 20000;
 
@@ -54,7 +61,7 @@ function loginFailure(kind: 'wx' | 'tt', error: unknown): PlatformLoginError {
 
 export abstract class MiniGamePlatform implements Platform {
     abstract readonly kind: 'wx' | 'tt';
-    constructor(private host: MiniGameHost) {}
+    constructor(protected readonly host: MiniGameHost) {}
     login(options: PlatformLoginOptions = {}): Promise<{ code: string }> {
         return new Promise((resolve, reject) => {
             let settled = false;
@@ -91,4 +98,12 @@ export abstract class MiniGamePlatform implements Platform {
             success: response => response.statusCode >= 200 && response.statusCode < 300
                 ? resolve(response.data as T) : reject(new PlatformRequestError(response.statusCode, response.data)), fail: reject }));
     }
+}
+
+export function isSidebarPlatform(platform: Platform): platform is SidebarPlatform {
+    return platform.kind === 'tt' && typeof (platform as Partial<SidebarPlatform>).openSidebar === 'function';
+}
+
+export function canUseSidebarEntry(kind: PlatformKind): boolean {
+    return kind === 'web' || kind === 'tt';
 }

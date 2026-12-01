@@ -19,6 +19,7 @@ import { ToastService } from '../../ui/common/ToastService';
 import { RemoteContentPrewarm } from '../battle/tutorial/RemotePrewarm';
 import { AudioService } from '../../audio/AudioService';
 import { AUDIO_CLIPS } from '../../audio/AudioCatalog';
+import { canUseSidebarEntry } from '../../sdk/Platform';
 const { ccclass } = _decorator;
 
 /** The current authored home page owns only its battle entry. BottomNav owns page navigation. */
@@ -27,6 +28,11 @@ export class HomeController extends UIBase {
     private middle?: MiddleNavView;
     private battleButton?: Button;
     private readonly onBattleButtonClick = (): void => { void this.enterBattle(); };
+    private sidebarButton?: Button;
+    private readonly onSidebarButtonClick = (): void => {
+        AudioService.playButton();
+        this.settings?.openSidebar();
+    };
     private busy = false;
     private matching?: Node;
     private matchResources?: ResourceScope;
@@ -50,6 +56,16 @@ export class HomeController extends UIBase {
         this.settings = new PlayerSettingsController(app, modals, message => this.report?.(message));
         this.rewards = new MeritRewardController(app, modals, message => this.report?.(message),
             () => this.refreshMiddleMerit());
+        const sidebarNode = this.node.getChildByName('btn_cebianlan');
+        const showSidebar = canUseSidebarEntry(app.platform.kind);
+        if (sidebarNode) {
+            this.sidebarButton = sidebarNode.getComponent(Button) ?? undefined;
+            sidebarNode.active = showSidebar;
+            if (showSidebar) {
+                if (!this.sidebarButton) throw new Error('HomeView btn_cebianlan requires Button');
+                sidebarNode.on(Button.EventType.CLICK, this.onSidebarButtonClick, this);
+            }
+        }
         player.initialize(() => this.settings?.open());
         this.profileOff = app.events.on('profile:changed', profile => {
             void player.renderPlayer(profile, resources).catch(error => {
@@ -157,6 +173,10 @@ export class HomeController extends UIBase {
             this.battleButton.node.off(Button.EventType.CLICK, this.onBattleButtonClick, this);
         }
         this.battleButton = undefined;
+        if (this.sidebarButton && isValid(this.sidebarButton.node, true)) {
+            this.sidebarButton.node.off(Button.EventType.CLICK, this.onSidebarButtonClick, this);
+        }
+        this.sidebarButton = undefined;
         const playerInfo = this.playerInfo; this.playerInfo = undefined;
         if (playerInfo && isValid(playerInfo, true)) playerInfo.dispose();
         const settings = this.settings; this.settings = undefined;

@@ -73,6 +73,11 @@ npm run stage:tt
 客户端只向 `POST /api/v1/auth/login` 提交一次性 `code`，服务端再使用 `.env` 中的
 AppID/AppSecret 调用平台 `code2session`。平台密钥、`session_key` 和原始登录响应不得写入客户端配置或构建产物。
 
+抖音侧边栏福利使用 `tt.checkScene({ scene: "sidebar" })` 检查入口，并通过
+`tt.navigateToScene({ scene: "sidebar" })` 跳转。只有 `tt.onShow` 确认玩家返回游戏后才记录
+“已进入”；奖励每天按北京时间 0 点刷新，服务端限制每个玩家每天领取一次 200 金币。
+`HomeView/btn_cebianlan` 仅在 Web 预览和抖音小游戏显示，微信小游戏运行时自动隐藏。
+
 ## 远程资源版本目录
 
 远程包使用不可变版本目录，禁止用新构建覆盖线上同名目录。CDN 结构如下：

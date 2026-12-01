@@ -2,8 +2,8 @@
   "version": "0.2.0-prototype",
   "minimumClientVersion": "0.2.0-prototype",
   "apiBaseUrl": "https://api.0ygame.cn/api/v1",
-  "devApiBaseUrl": "",
-  "remoteBaseUrl": { "web": "https://0ygame.cn", "wx": "https://gameweb.0ygame.cn", "tt": "" },
+  "devApiBaseUrl": "http://192.168.3.152:3000/api/v1",
+  "remoteBaseUrl": { "web": "https://0ygame.cn", "wx": "https://gameweb.0ygame.cn", "tt": "https://gameweb.0ygame.cn" },
   "remoteVersion": "1.2.0",
   "bundles": {
     "ui_bundle": { "delivery": "subpackage", "priority": 6, "dependencies": [] },
