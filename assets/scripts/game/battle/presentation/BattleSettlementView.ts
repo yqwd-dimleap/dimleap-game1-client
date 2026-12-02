@@ -229,9 +229,12 @@ export class BattleSettlementView extends Component {
                 return;
             }
             this.renderReward(result.reward);
+            this.currentReward = result.reward;
             if (this.detail) this.detail.string = result.detail;
-            button.node.active = false;
+            this.doubleAdCompleted = false;
             ToastService.show('双倍奖励领取成功');
+            // Double-reward success exits the settlement exactly like btn_back.
+            this.back?.();
         } catch (error) {
             if (isValid(this, true)) ToastService.show(`双倍奖励领取失败：${String(error)}`);
         } finally {

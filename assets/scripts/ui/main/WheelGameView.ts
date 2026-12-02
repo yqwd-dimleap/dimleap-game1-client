@@ -120,10 +120,6 @@ export class WheelGameView extends UIBase {
             ToastService.show(`金币不足，需要 ${PAID_COST} 金币`);
             return;
         }
-        if (mode === 'free' && !this.state.freeAvailable && !this.pendingRequest) {
-            ToastService.show('今日免费次数已使用');
-            return;
-        }
         this.setBusy(true);
         try {
             if (mode === 'free' && !this.freeAdCompleted) {
@@ -191,14 +187,13 @@ export class WheelGameView extends UIBase {
         this.state = state;
         this.leftTimes!.string = String(state.leftTimes);
         this.freeButton!.node.active = this.supportsAd;
-        this.freeButton!.interactable = this.supportsAd && state.freeAvailable && !this.busy;
+        this.freeButton!.interactable = this.supportsAd && !this.busy;
     }
 
     private setBusy(busy: boolean): void {
         this.busy = busy;
         if (this.lotteryButton) this.lotteryButton.interactable = !busy;
-        if (this.freeButton) this.freeButton.interactable =
-            !busy && this.supportsAd && Boolean(this.state?.freeAvailable);
+        if (this.freeButton) this.freeButton.interactable = !busy && this.supportsAd;
     }
 
     private currentCoins(): number {

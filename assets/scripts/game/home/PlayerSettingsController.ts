@@ -23,7 +23,6 @@ export class PlayerSettingsController {
         private app: GameApp,
         private modals: ModalPresenter,
         private report: (message: string) => void,
-        private setOverlayOpen: (open: boolean) => void = () => {},
         private setWaiting: (visible: boolean) => void = () => {},
     ) {
         this.profileOff = app.events.on('profile:changed', profile => {
@@ -49,7 +48,6 @@ export class PlayerSettingsController {
         if (this.disposed || this.entries.has(page) || parent?.closed) return;
         const entry: Entry = { scope: this.app.res.createScope(`player-settings:${page}`), closed: false };
         this.entries.set(page, entry);
-        this.syncOverlayState();
         const waitingForBundle = !this.app.res.isBundleLoaded(BUNDLES.settings);
         if (waitingForBundle) this.setWaiting(true);
         const close = (): void => { if (entry.node) this.modals.close(entry.node); };
@@ -123,9 +121,7 @@ export class PlayerSettingsController {
         if (this.entries.get(page) === entry) this.entries.delete(page);
         if (entry.node && isValid(entry.node, true)) { entry.node.removeFromParent(); entry.node.destroy(); }
         entry.scope.dispose();
-        this.syncOverlayState();
     }
-    private syncOverlayState(): void { this.setOverlayOpen(this.entries.size > 0); }
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true; this.profileOff(); this.settingsOff();

@@ -60,7 +60,6 @@ export class HomeController extends UIBase {
         this.playerInfo = player;
         this.settings = new PlayerSettingsController(
             app, modals, message => this.report?.(message),
-            open => open ? this.middle?.hideVideo() : this.middle?.showVideo(),
             visible => this.waiting?.(visible),
         );
         this.rewards = new MeritRewardController(app, modals, message => this.report?.(message),
@@ -117,11 +116,8 @@ export class HomeController extends UIBase {
         // Cached home pages do not run initialize again after returning from battle.
         AudioService.playMusic(AUDIO_CLIPS.musicMenu);
         this.refreshMiddleMerit();
-        this.middle?.showVideo();
     }
-    hide(): void {
-        this.middle?.hideVideo();
-    }
+    hide(): void {}
     private refreshMiddleMerit(): void {
         if (!this.middle || this.disposed) return;
         const generation = ++this.meritGeneration;
@@ -142,7 +138,6 @@ export class HomeController extends UIBase {
         }
         AudioService.stopMusic();
         this.busy = true;
-        this.middle?.hideVideo();
         if (this.middle) this.middle.setEnabled(false);
         if (this.battleButton) this.battleButton.interactable = false;
         this.navigationBusy?.(true);
@@ -174,7 +169,6 @@ export class HomeController extends UIBase {
             this.busy = false;
             if (this.middle) this.middle.setEnabled(true);
             if (this.battleButton) this.battleButton.interactable = true;
-            this.middle?.showVideo();
             this.navigationBusy?.(false);
             console.error('[Home] battle load failed', error);
             AudioService.playMusic(AUDIO_CLIPS.musicMenu);
@@ -188,7 +182,6 @@ export class HomeController extends UIBase {
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true; this.meritGeneration++;
-        this.middle?.hideVideo();
         this.middle = undefined;
         this.profileOff?.(); this.profileOff = undefined;
         if (this.battleButton && isValid(this.battleButton.node, true)) {
