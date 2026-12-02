@@ -1,6 +1,6 @@
 import { _decorator, Component, instantiate, Prefab, ProgressBar, Sprite, Label, SpriteFrame } from 'cc';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
-import { HEROES, HeroId, RULES } from '../../../model/config/PrototypeConfig';
+import { HEROES, HeroId } from '../../../model/config/PrototypeConfig';
 import { BattleCardFrames, BattleCardView } from './BattleCardView';
 @_decorator.ccclass('BattleHandPanel')
 export class BattleHandPanel extends Component {
@@ -22,12 +22,13 @@ export class BattleHandPanel extends Component {
             view.initialize(() => { const id = this.hand[i]; if (id) choose(id); }); this.cards.push(view);
         }
     }
-    refresh(hand: readonly HeroId[], levels: Partial<Record<HeroId, number>>, points: number, selecting: boolean, show: boolean): void {
+    refresh(hand: readonly HeroId[], levels: Partial<Record<HeroId, number>>, points: number, maximum: number,
+        selecting: boolean, show: boolean): void {
         this.hand = [...hand]; this.node.active = show;
         this.ui.path('cards_info/Cards').active = selecting;
         this.ui.at('cards_info', Sprite).enabled = selecting;
-        this.ui.at('cards_info/LeftActionPoint', Label).string = `${points}/${RULES.actionPoints}`;
-        this.ui.at('cards_info/ActionPoint', ProgressBar).progress = points / RULES.actionPoints;
+        this.ui.at('cards_info/LeftActionPoint', Label).string = `${points}/${maximum}`;
+        this.ui.at('cards_info/ActionPoint', ProgressBar).progress = maximum > 0 ? points / maximum : 0;
         this.cards.forEach((view, i) => {
             const id = this.hand[i]; view.node.active = !!id;
             if (id) view.render(id, levels[id] ?? 1, this.icons[id] ?? null,

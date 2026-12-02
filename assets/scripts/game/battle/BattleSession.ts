@@ -22,6 +22,7 @@ export class BattleSession {
     turn: Team = 0;
     selected: HeroId | null = null;
     hand: HeroId[] = [];
+    enemyHand: HeroId[] = [];
     budget = new DeploymentBudget(STARTER_LINEUP, STARTER_LINEUP);
     timer = 0;
     quiet = 0;

@@ -515,7 +515,11 @@ export class MatchController extends Component {
         for (const id of HERO_IDS) this.levels[id] = tutorialBattle ? 1 : profile.heroes[id].level;
         const lineup = tutorialBattle ? STARTER_LINEUP : profile.lineup;
         const redLineup = tutorialBattle ? STARTER_LINEUP : GameTables.current.heroPool(this.enemyAI);
-        this.session.budget = new DeploymentBudget(lineup, redLineup, [RULES.actionPoints, this.enemyAI.action_point]);
+        // Both sides use the action-point allowance of the player's current AI
+        // difficulty tier, e.g. 倔强青铜 II grants 8 points to blue and red.
+        const actionPoints = this.enemyAI.action_point;
+        this.session.budget = new DeploymentBudget(lineup, redLineup, [actionPoints, actionPoints]);
+        this.session.hand = []; this.session.enemyHand = [];
         this.session.mode = mode; this.session.turn = startingTeam; this.session.phase = 'overview'; this.session.timer = 0;
         AudioService.stopMusic();
         AudioService.play('roundStart', .68, 0);
@@ -787,12 +791,16 @@ export class MatchController extends Component {
         AudioService.stopMusic();
         AudioService.play('battleStart', .68, 0);
         AudioService.play('tokenSpawnUnits', .65, 0);
+        // A timed-out pending token must never survive as a destroyed entry in the
+        // deployment list. Prune defensively before snapshots and component access.
+        const tokens = this.session.tokens.filter(token => isValid(token, true) && isValid(token.node, true));
+        this.session.tokens = tokens;
         const data = this.deployment(); this.model = new CombatModel(data, this.session.zones, {
             config: createBattleConfig(this.session.zones),
             obstacles: this.session.obstacles,
         });
         this.combatRunner.reset(this.model.configuration.rules);
-        for (const token of this.session.tokens) token.beginCombat();
+        for (const token of tokens) token.beginCombat();
         for (const unit of this.model.units) {
             const node = instantiate(this.unitPrefab); this.setWorldLayer(node); this.unitRoot.addChild(node);
             const view = node.getComponent(UnitView)!; view.configure(unit, this.troopAssets); this.views.set(unit.id, view);
@@ -1023,7 +1031,7 @@ export class MatchController extends Component {
         } else {
             this.hud.hideCountdown();
         }
-        this.hand?.refresh(this.session.hand, this.levels, this.session.budget.remaining[0],
+        this.hand?.refresh(this.session.hand, this.levels, this.session.budget.remaining[0], this.session.budget.maximum[0],
             this.session.turn === 0 && this.session.phase === 'selecting', deploying);
     }
     private handlePlayerTimeout(): boolean {
@@ -1047,7 +1055,8 @@ export class MatchController extends Component {
 
     getSnapshot(): object {
         return {
-            matchStage: this.matchStage, hand: this.session.hand, revision: this.revision, mode: this.session.mode, phase: this.session.phase, turn: this.session.turn, selected: this.session.selected,
+            matchStage: this.matchStage, hand: this.session.hand, enemyHand: this.session.enemyHand, revision: this.revision,
+            mode: this.session.mode, phase: this.session.phase, turn: this.session.turn, selected: this.session.selected,
             series: { round: this.series.currentRound, startingTeam: this.series.startingTeam, score: this.series.score, lives: this.series.lives, complete: this.series.complete, winner: this.series.winner },
             used: this.session.budget.used.map(h => h.slice()), actionPoints: this.session.budget.remaining.slice(),
             actionPointLimits: this.session.budget.maximum.slice(), lineup: this.session.budget.lineups, pending: this.session.pending?.snapshot() ?? null,

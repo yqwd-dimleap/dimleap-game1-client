@@ -141,9 +141,15 @@ export class HomeController extends UIBase {
         if (this.middle) this.middle.setEnabled(false);
         if (this.battleButton) this.battleButton.interactable = false;
         this.navigationBusy?.(true);
+        const app = GameApp.instance;
+        const waiting = this.waiting;
+        const needsDownload = RemoteContentPrewarm.isPending() ||
+            [BUNDLES.battleRuntime, BUNDLES.heroes, BUNDLES.map, BUNDLES.combatShared, BUNDLES.combatHeroes]
+                .some(bundle => !app.res.isBundleLoaded(bundle));
+        if (needsDownload) waiting?.(true);
         try {
             this.report?.('');
-            const app = GameApp.instance, scope = this.matchResources = app.res.createScope('matching:home');
+            const scope = this.matchResources = app.res.createScope('matching:home');
             if (app.tutorial.needsTutorial()) {
                 await app.startTutorialBattle();
             }
@@ -173,6 +179,8 @@ export class HomeController extends UIBase {
             console.error('[Home] battle load failed', error);
             AudioService.playMusic(AUDIO_CLIPS.musicMenu);
             this.report?.(`战斗加载失败，可再次点击开始战斗重试：${String(error)}`);
+        } finally {
+            if (needsDownload) waiting?.(false);
         }
     }
     private disposeMatching(): void {

@@ -1,4 +1,6 @@
 import { HeroId } from './types';
+import { GameTables } from '../config/GameTables';
+import { drawRankedBattleHand, type BattleHandCard } from './BattleHand';
 /** Local opponent simulation; one identity is reused throughout matching, VS and battle. */
 export interface MatchIdentity { nickname: string; avatar: number }
 export interface BattleMatch { startedAt: number; blue: MatchIdentity; red: MatchIdentity }
@@ -14,11 +16,17 @@ export function createMatchOpponent(random = Math.random): MatchIdentity {
 export function createBattleMatch(random = Math.random, now = Date.now(), player: MatchIdentity = { nickname: '我方', avatar: 1 }): BattleMatch {
     return { startedAt: now, blue: { nickname: player.nickname, avatar: player.avatar }, red: createMatchOpponent(random) };
 }
-/** Sample without replacement. Called once per selecting turn, never by render/update. */
-export function drawBattleHand(available: readonly HeroId[], random = Math.random): HeroId[] {
-    const pool = Array.from(new Set(available));
-    for (let i = pool.length - 1; i > 0; i--) {
-        const j = Math.floor(random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]];
-    }
-    return pool.slice(0, 3);
+/** Sample three distinct heroes; battle hands also respect the remaining action points. */
+export function drawBattleHand(
+    available: readonly HeroId[],
+    actionPoints?: number,
+    random = Math.random,
+): HeroId[] {
+    const cards: BattleHandCard[] = available.map(id => {
+        const hero = GameTables.current.hero(id);
+        if (hero.tier !== 1 && hero.tier !== 2 && hero.tier !== 3)
+            throw new Error(`Unsupported hero card tier: ${id}/${hero.tier}`);
+        return { id, cost: hero.action_point_cost, tier: hero.tier };
+    });
+    return drawRankedBattleHand(cards, actionPoints, random);
 }

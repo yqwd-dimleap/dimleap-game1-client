@@ -29,6 +29,10 @@ export class RemoteContentPrewarm {
         this.run(app, delayMs, shouldRun);
     }
 
+    static isPending(): boolean {
+        return this.pending !== undefined;
+    }
+
     private static run(app: GameApp, delayMs: number, shouldRun: () => boolean): void {
         if (this.pending) return;
         const task = (async () => {

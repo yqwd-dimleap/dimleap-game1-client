@@ -1,5 +1,5 @@
 import { drawBattleHand } from '../../../model/battle/BattleMatch';
-import { HEROES, RULES, bonusAt, isDeployableHero } from '../../../model/config/PrototypeConfig';
+import { HEROES, RULES, bonusAt } from '../../../model/config/PrototypeConfig';
 import type { HeroId, Point, Team } from '../../../model/battle/types';
 import { insideArena, settledTokenPosition, shotWaitLimit, dragFromShot, Shot } from '../../../model/battle/ThrowMath';
 import { aimStage } from '../../../model/battle/BattleFraming';
@@ -138,11 +138,18 @@ export class DeploymentController {
     private discardPending(): void {
         const pending = this.state.pending;
         this.state.pending = null;
-        if (pending?.node?.isValid) pending.node.destroy();
+        if (!pending) return;
+        // Pending tokens are also registered in session.tokens so they participate in
+        // contacts while mounted. Remove the same instance before destroying it, otherwise
+        // combat start later visits a destroyed component and loses its node reference.
+        const index = this.state.tokens.indexOf(pending);
+        if (index >= 0) this.state.tokens.splice(index, 1);
+        if (pending.node?.isValid) pending.node.destroy();
     }
     prepareTurn(): void {
+        this.discardPending();
         this.ports.clearAim(); this.ports.hideCannotTurn();
-        this.state.selected = null; this.state.pending = null; this.state.lastBotPlan = null;
+        this.state.selected = null; this.state.lastBotPlan = null;
         this.state.quiet = 0; this.state.timer = 0; this.state.turnRemaining = TURN_DURATION_SECONDS;
         if (this.state.mode === 'lab' && this.state.tokens.length >= RULES.labTokenLimit) {
             this.state.phase = 'result'; this.ports.label('status', '试验场已满，点击重置继续'); this.ports.refreshHud(); return;
@@ -153,7 +160,11 @@ export class DeploymentController {
                 this.cannotTurn();
                 return;
             }
-            const plan = this.ports.botPlan(available, this.state.budget.used[this.state.turn]);
+            // The AI hand is a uniform random sample from the difficulty-controlled
+            // affordable hero pool; the player hand alone uses high-tier preference.
+            const hand = drawBattleHand(available);
+            this.state.enemyHand = hand;
+            const plan = this.ports.botPlan(hand, this.state.budget.used[this.state.turn]);
             if (!this.state.budget.select(this.state.turn, plan.hero)) throw new Error('Invalid bot card');
             this.state.selected = plan.hero;
             this.state.pending = this.ports.spawnToken(this.state.turn, plan.hero, this.ports.spawnPoint(), false);
@@ -161,8 +172,9 @@ export class DeploymentController {
             this.ports.label('status', `敌方选卡：${HEROES[plan.hero].name} · 消耗 ${HEROES[plan.hero].cost} 点`);
             this.state.lastBotPlan = plan;
         } else {
-            const hand = drawBattleHand(available);
-            if (this.state.mode === 'battle' && !this.state.budget.canAffordAny(0, hand)) {
+            const hand = drawBattleHand(available,
+                this.state.mode === 'battle' ? this.state.budget.remaining[this.state.turn] : undefined);
+            if (this.state.mode === 'battle' && !this.state.budget.canAffordAny(this.state.turn, hand)) {
                 this.cannotTurn();
                 return;
             }
@@ -180,7 +192,7 @@ export class DeploymentController {
         this.ports.refreshHud();
     }
     availableCards(): HeroId[] {
-        return this.state.mode === 'battle' ? this.state.budget.available(this.state.turn) : this.state.budget.lineups[0].filter((h): h is HeroId => !!h && isDeployableHero(h));
+        return this.state.mode === 'battle' ? this.state.budget.available(this.state.turn) : this.state.budget.lineups[0].filter((h): h is HeroId => !!h);
     }
     selectHero(hero: HeroId): void {
         if (this.state.phase !== 'selecting' || this.ports.blocked() || !this.availableCards().includes(hero) || (this.state.mode === 'battle' && !this.state.hand.includes(hero))) return;

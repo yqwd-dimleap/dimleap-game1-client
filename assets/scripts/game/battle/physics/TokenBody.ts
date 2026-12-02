@@ -118,7 +118,10 @@ export class TokenBody extends Component {
     setPlaybackScale(speed: number): void { this.playbackScale = speed; this.baseView?.setSpeed(speed); }
     settleBase(): void { if (this.enteredArena) this.baseView.land(); }
     beginCombat(): void {
-        this.body.enabled = false; this.getComponent(CircleCollider2D)!.enabled = false;
+        if (!this.isValid || !this.node?.isValid) return;
+        const body = this.getComponent(RigidBody2D), collider = this.getComponent(CircleCollider2D);
+        if (!body || !collider) return;
+        body.enabled = false; collider.enabled = false;
         this.arrivals.clear();
         if (this.countChange) this.countChange.label.node.active = false;
         this.exiting = true; this.baseView.disappear();
