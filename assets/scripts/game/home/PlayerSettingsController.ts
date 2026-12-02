@@ -95,7 +95,7 @@ export class PlayerSettingsController {
                 if (!view) throw new Error('WheelGameView requires WheelGameView component');
                 view.initialize(close, {
                     load: () => this.app.loadWheelState(),
-                    draw: (mode, id) => this.app.drawWheel(mode, id),
+                    draw: (mode, id, chargedCoins) => this.app.drawWheel(mode, id, chargedCoins),
                     showAd: () => this.app.showRewardedAd(),
                     supportsAd: canUseRewardedAd(this.app.platform.kind),
                     loadItemIcon: itemId => entry.scope.load(

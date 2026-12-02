@@ -165,11 +165,10 @@ export class DeploymentController {
             const hand = drawBattleHand(available);
             this.state.enemyHand = hand;
             const plan = this.ports.botPlan(hand, this.state.budget.used[this.state.turn]);
-            if (!this.state.budget.select(this.state.turn, plan.hero)) throw new Error('Invalid bot card');
             this.state.selected = plan.hero;
             this.state.pending = this.ports.spawnToken(this.state.turn, plan.hero, this.ports.spawnPoint(), false);
             this.ports.frame(aimStage(this.state.turn)); this.state.phase = 'framing';
-            this.ports.label('status', `敌方选卡：${HEROES[plan.hero].name} · 消耗 ${HEROES[plan.hero].cost} 点`);
+            this.ports.label('status', `敌方选卡：${HEROES[plan.hero].name} · 发射后消耗 ${HEROES[plan.hero].cost} 点`);
             this.state.lastBotPlan = plan;
         } else {
             const hand = drawBattleHand(available,
@@ -181,7 +180,7 @@ export class DeploymentController {
             this.state.hand = hand;
             this.ports.frame('overview'); this.state.phase = 'selecting';
             this.ports.label('status', this.state.turn === 0 ? '你的回合 · 请选择一张英雄卡' : '试验场红方 · 请选择英雄卡');
-            this.ports.label('guide', this.state.mode === 'lab' ? '试验场不消耗行动值，可重复试投' : '选卡立即扣除行动点；后续回合可重复选择同一英雄');
+            this.ports.label('guide', this.state.mode === 'lab' ? '试验场不消耗行动值，可重复试投' : '实际发射后扣除行动点；选卡、取消或超时均不消耗');
         }
         this.ports.refreshHud();
     }
@@ -196,11 +195,10 @@ export class DeploymentController {
     }
     selectHero(hero: HeroId): void {
         if (this.state.phase !== 'selecting' || this.ports.blocked() || !this.availableCards().includes(hero) || (this.state.mode === 'battle' && !this.state.hand.includes(hero))) return;
-        if (this.state.mode === 'battle' && !this.state.budget.select(this.state.turn, hero)) return;
         this.state.selected = hero; this.ports.cancelInput();
         this.state.pending = this.ports.spawnToken(this.state.turn, hero, this.ports.spawnPoint(), false);
         this.ports.frame(aimStage(this.state.turn)); this.state.phase = 'framing'; this.state.timer = 0;
-        this.ports.label('status', `${HEROES[hero].name} 已就位${this.state.mode === 'battle' ? ` · 消耗 ${HEROES[hero].cost} 点行动值` : ''}`);
+        this.ports.label('status', `${HEROES[hero].name} 已就位${this.state.mode === 'battle' ? ` · 发射后消耗 ${HEROES[hero].cost} 点行动值` : ''}`);
         this.ports.label('guide', '按住弹弓中的文字 Token，向后拖拽并松手发射'); this.ports.refreshHud();
     }
     endDeployment(): void {
@@ -211,6 +209,13 @@ export class DeploymentController {
     fire(shot: Shot): void {
         if (!this.state.pending) return;
         const token = this.state.pending; this.state.pending = null;
+        // Selecting only mounts a preview token. Commit the action-point cost at
+        // the first irreversible gameplay action so cancellation and turn timeout
+        // never consume points for a hero that was not launched.
+        if (this.state.mode === 'battle' && !this.state.budget.select(this.state.turn, token.hero)) {
+            this.state.pending = token;
+            throw new Error(`Cannot spend action points for launched hero: ${token.hero}`);
+        }
         this.resting.clear();
         // Release immediately places the base below the environment; physics ingress is independent.
         this.state.lastShot = shot; this.ports.launch(token, shot);

@@ -13,7 +13,7 @@ const PAID_COST = 200;
 
 export interface WheelGameViewActions {
     load(): Promise<CloudWheelState>;
-    draw(mode: CloudWheelDrawMode, requestId: string): Promise<CloudWheelDraw>;
+    draw(mode: CloudWheelDrawMode, requestId: string, chargedCoins: number): Promise<CloudWheelDraw>;
     showAd(): Promise<boolean>;
     supportsAd: boolean;
     loadItemIcon(itemId: number): Promise<SpriteFrame>;
@@ -133,7 +133,7 @@ export class WheelGameView extends UIBase {
             const pending = this.pendingRequest?.mode === mode
                 ? this.pendingRequest
                 : this.pendingRequest = { mode, id: requestId(mode) };
-            const result = await this.actions.draw(mode, pending.id);
+            const result = await this.actions.draw(mode, pending.id, mode === 'paid' ? PAID_COST : 0);
             if (!isValid(this, true)) return;
             this.pendingRequest = undefined;
             this.freeAdCompleted = false;

@@ -109,7 +109,6 @@ export class HomeController extends UIBase {
         }
         StartupTrace.mark('home-interactive');
         AudioService.playMusic(AUDIO_CLIPS.musicMenu);
-        // AudioService.play('sceneReady', .45, 0);
         RemoteContentPrewarm.startAfterHome(app, () => !this.disposed && !this.busy);
     }
     show(): void {

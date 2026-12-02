@@ -9,6 +9,12 @@ import { AUDIO_CLIPS, AUDIO_CUES, AudioClipName, AudioCue, MusicName } from './A
 const MUSIC_VOLUME = .28;
 const SFX_VOLUME = .78;
 
+const UI_AUDIO_PATH = 'audio/';
+const UI_AUDIO_CLIPS = new Set<string>([
+    AUDIO_CLIPS.button,
+    AUDIO_CLIPS.musicMenu,
+]);
+
 const HERO_ATTACK_CUES: Record<HeroId, AudioCue> = {
     swordsman: 'attackLight',
     archer: 'attackArcher',
@@ -42,6 +48,12 @@ const ESSENTIAL_CLIPS: readonly string[] = [
     ...AUDIO_CUES.attackLight, ...AUDIO_CUES.attackHeavy, ...AUDIO_CUES.attackArcher,
     ...AUDIO_CUES.attackWhoosh, ...AUDIO_CUES.impact,
 ];
+
+function clipLocation(name: string): { bundle: string; path: string } {
+    return UI_AUDIO_CLIPS.has(name)
+        ? { bundle: BUNDLES.ui, path: `${UI_AUDIO_PATH}${name}` }
+        : { bundle: BUNDLES.audio, path: name };
+}
 
 function pick<T>(values: readonly T[]): T {
     return values[Math.floor(Math.random() * values.length)];
@@ -206,12 +218,14 @@ export class AudioService {
     private loadClip(name: string): Promise<AudioClip> {
         const res = this.res;
         if (!res) return Promise.reject(new Error('AudioService is not configured'));
-        const cached = this.clips.get(name);
+        const location = clipLocation(name);
+        const cacheKey = `${location.bundle}:${location.path}`;
+        const cached = this.clips.get(cacheKey);
         if (cached) return cached;
-        const task = res.load(BUNDLES.audio, name, AudioClip, undefined, 'normal');
-        this.clips.set(name, task);
+        const task = res.load(location.bundle, location.path, AudioClip, undefined, 'normal');
+        this.clips.set(cacheKey, task);
         void task.then(() => this.syncDebugState(), () => {});
-        task.catch(() => { if (this.clips.get(name) === task) this.clips.delete(name); });
+        task.catch(() => { if (this.clips.get(cacheKey) === task) this.clips.delete(cacheKey); });
         return task;
     }
 
@@ -220,13 +234,16 @@ export class AudioService {
         this.preloadStarted = true;
         void (async () => {
             try {
+                // Lobby audio is local and must be ready before the remote combat audio.
+                await this.res!.bundle(BUNDLES.ui);
+                await Promise.all([...UI_AUDIO_CLIPS].map(name => this.loadClip(name)));
                 await this.res!.bundle(BUNDLES.audio);
                 const names = Array.from(new Set(ESSENTIAL_CLIPS));
                 await Promise.all(names.map(name => this.loadClip(name).catch(error => {
                     console.warn(`[Audio] essential clip failed: ${name}`, error);
                 })));
             } catch (error) {
-                console.warn('[Audio] audio bundle preload failed; will retry on first cue', error);
+                console.warn('[Audio] preload failed; will retry on first cue', error);
                 this.preloadStarted = false;
             }
         })();

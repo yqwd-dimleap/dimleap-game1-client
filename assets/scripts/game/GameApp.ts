@@ -47,6 +47,7 @@ const LEGACY_KEYS = [
     'runestone.guest.v1.wx',
     'runestone.guest.v1.tt',
 ];
+const WHEEL_REWARD_REVEAL_MS = 5_000;
 
 /** Application-level cloud cache and transport coordinator. Gameplay remains client-owned. */
 export class GameApp {
@@ -71,6 +72,7 @@ export class GameApp {
     private tutorialBattle = false;
     private pending?: Promise<void>;
     private initialized = false;
+    private wheelRevealTimer?: ReturnType<typeof setTimeout>;
 
     initialize(): Promise<void> {
         if (this.initialized) return Promise.resolve();
@@ -215,26 +217,46 @@ export class GameApp {
         return this.platform.showRewardedAd(this.config.douyinRewardedAdUnitId ?? '');
     }
 
-    async drawWheel(mode: CloudWheelDrawMode, requestId: string): Promise<CloudWheelDraw> {
-        const result = await this.cloud.request<CloudWheelDraw>('/wheel/draw', {
-            method: 'POST',
-            body: { mode, requestId },
-        });
-        if (!Number.isSafeInteger(result.groupId) || result.groupId <= 0 ||
-            !Number.isSafeInteger(result.leftTimes) || result.leftTimes < 1 || result.leftTimes > 10 ||
-            !Number.isSafeInteger(result.reward?.slot) || result.reward.slot < 1 || result.reward.slot > 8)
-            throw new Error('抽奖服务返回的数据无效');
-        const profile = this.heroes.snapshot();
-        profile.coins = result.coins;
-        if (result.hero) {
-            if (!HERO_IDS.includes(result.hero.key as HeroId)) throw new Error('抽奖服务返回了未知英雄');
-            profile.heroes[result.hero.key as HeroId] = {
-                level: result.hero.level,
-                shards: result.hero.shards,
-                unlocked: result.hero.unlocked,
-            };
+    async drawWheel(mode: CloudWheelDrawMode, requestId: string, chargedCoins = 0): Promise<CloudWheelDraw> {
+        const revealAt = Date.now() + WHEEL_REWARD_REVEAL_MS;
+        const before = this.heroes.snapshot();
+        if (mode === 'paid' && chargedCoins > 0) {
+            const provisional = this.heroes.snapshot();
+            provisional.coins = Math.max(0, provisional.coins - chargedCoins);
+            this.heroes.applyCloud(provisional);
         }
-        this.heroes.applyCloud(profile);
+        let result: CloudWheelDraw;
+        let profile: HeroProfile;
+        try {
+            result = await this.cloud.request<CloudWheelDraw>('/wheel/draw', {
+                method: 'POST',
+                body: { mode, requestId },
+            });
+            if (!Number.isSafeInteger(result.groupId) || result.groupId <= 0 ||
+                !Number.isSafeInteger(result.leftTimes) || result.leftTimes < 1 || result.leftTimes > 10 ||
+                !Number.isSafeInteger(result.reward?.slot) || result.reward.slot < 1 || result.reward.slot > 8)
+                throw new Error('抽奖服务返回的数据无效');
+            profile = this.heroes.snapshot();
+            profile.coins = result.coins;
+            if (result.hero) {
+                if (!HERO_IDS.includes(result.hero.key as HeroId)) throw new Error('抽奖服务返回了未知英雄');
+                profile.heroes[result.hero.key as HeroId] = {
+                    level: result.hero.level,
+                    shards: result.hero.shards,
+                    unlocked: result.hero.unlocked,
+                };
+            }
+        } catch (error) {
+            this.heroes.applyCloud(before);
+            throw error;
+        }
+        // Keep the provisional wallet value readable for the whole reveal. Commit and
+        // publish the authoritative draw result once, five seconds after the draw began.
+        if (this.wheelRevealTimer !== undefined) clearTimeout(this.wheelRevealTimer);
+        this.wheelRevealTimer = setTimeout(() => {
+            this.wheelRevealTimer = undefined;
+            this.heroes.applyCloud(profile);
+        }, Math.max(0, revealAt - Date.now()));
         return result;
     }
 

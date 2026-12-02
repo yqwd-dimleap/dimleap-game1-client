@@ -1,4 +1,3 @@
-import { BUNDLES } from '../../../core/Bundles';
 import { sp } from 'cc';
 import type { AssetManager } from 'cc';
 import { STARTER_LINEUP } from '../../../model/hero/HeroProgress';
@@ -10,13 +9,6 @@ export class RemoteContentPrewarm {
     private static pending?: Promise<void>;
     private static readonly ready = new Set<string>();
     private static requested = false;
-    private static readonly configBundles = [
-        BUNDLES.heroes,
-        BUNDLES.map,
-        BUNDLES.combatShared,
-        BUNDLES.combatHeroes,
-    ];
-
     static startAfterHome(app: GameApp, shouldRun: () => boolean): void {
         if (this.requested) return;
         this.requested = true;
@@ -38,10 +30,13 @@ export class RemoteContentPrewarm {
         const task = (async () => {
             if (delayMs > 0) await new Promise<void>(resolve => setTimeout(resolve, delayMs));
             if (!shouldRun()) return;
+            const configBundles = Object.entries(app.config.bundles)
+                .filter(([, definition]) => definition.delivery === 'remote')
+                .map(([name]) => name);
             console.info('[RemotePrewarm] targeted remote prewarm begin');
-            console.info(`[RemotePrewarm] config prewarm begin (${this.configBundles.length}): ` +
-                this.configBundles.join(', '));
-            await Promise.all(this.configBundles.map(async name => {
+            console.info(`[RemotePrewarm] config prewarm begin (${configBundles.length}): ` +
+                configBundles.join(', '));
+            await Promise.all(configBundles.map(async name => {
                 if (this.ready.has(name)) return;
                 try {
                     await app.res.bundle(name);
@@ -51,10 +46,10 @@ export class RemoteContentPrewarm {
                     console.warn(`[RemotePrewarm] remote bundle config prewarm failed: ${name}`, error);
                 }
             }));
-            const readyConfigs = this.configBundles.filter(name => this.ready.has(name));
-            const missingConfigs = this.configBundles.filter(name => !this.ready.has(name));
+            const readyConfigs = configBundles.filter(name => this.ready.has(name));
+            const missingConfigs = configBundles.filter(name => !this.ready.has(name));
             console.info(`[RemotePrewarm] config prewarm complete ` +
-                `(${readyConfigs.length}/${this.configBundles.length}): ${readyConfigs.join(', ')}`);
+                `(${readyConfigs.length}/${configBundles.length}): ${readyConfigs.join(', ')}`);
             if (missingConfigs.length > 0) {
                 console.warn(`[RemotePrewarm] config prewarm unavailable: ${missingConfigs.join(', ')}`);
             }

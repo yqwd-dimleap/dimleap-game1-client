@@ -1,8 +1,8 @@
 /**
  * 音效与音乐清单（AudioCatalog）
  *
- * 1. 路径规则：所有条目都是音频包内的相对路径，省略 `.mp3` 后缀，
- *    实际文件在 assets/bundles/remote/audio_bundle/<名称>.mp3。
+ * 1. 路径规则：所有条目都是所在 bundle 内的相对路径，省略 `.mp3` 后缀。
+ *    大厅常驻音频放在 ui_bundle/audio，其余战斗音频放在 audio_bundle 根目录。
  * 2. AUDIO_CLIPS：单个音频文件（资源层，一个名字对应一个 .mp3）。
  * 3. AUDIO_CUES：对外播放的音效名（业务层），一个 cue 可以随机取自一组素材，
  *    业务代码只写 AudioService.play('cue 名')，不直接引用文件名。
@@ -47,7 +47,6 @@ export const AUDIO_CLIPS = {
     wingSwing: 'wing_swing_normal',     // 翅膀挥动（旋风类攻击）
 
     // —— 音乐 ——
-    mainSceneReady: 'main_scene_ready', // 主场景就绪
     musicMenu: 'Music_Menu',            // 大厅/菜单 BGM（循环）
 } as const;
 
@@ -87,7 +86,6 @@ export const AUDIO_CUES = {
     popupShow: [AUDIO_CLIPS.show, AUDIO_CLIPS.popupShow],     // 弹窗展示/回合战平提示
     rewardClaim: [AUDIO_CLIPS.rewardClaim],                   // 领取奖励
     rewardDrop: [AUDIO_CLIPS.lootDrop, AUDIO_CLIPS.textDrop], // 奖励掉落
-    sceneReady: [AUDIO_CLIPS.mainSceneReady],                 // 大厅加载完成
     battleStart: [AUDIO_CLIPS.battleStart],                   // 对局开始
     roundStart: [AUDIO_CLIPS.roundStart],                     // 回合开始
     turnStart: [AUDIO_CLIPS.turnStart],                       // VS 转场/出手开始
