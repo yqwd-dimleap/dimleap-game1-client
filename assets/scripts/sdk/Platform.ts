@@ -34,6 +34,8 @@ export interface RewardedVideoAd {
     show(): Promise<void>;
     onClose(callback: (result?: { isEnded?: boolean }) => void): void;
     offClose?(callback: (result?: { isEnded?: boolean }) => void): void;
+    onError?(callback: (error: unknown) => void): void;
+    offError?(callback: (error: unknown) => void): void;
 }
 export interface RewardedAdPlatform extends Platform {
     showRewardedAd(adUnitId: string): Promise<boolean>;

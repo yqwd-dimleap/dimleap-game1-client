@@ -24,6 +24,7 @@ function midnightDelay(now = Date.now()): number {
 @_decorator.ccclass('SidebarView')
 export class SidebarView extends UIBase {
     private actions?: SidebarViewActions;
+    private closeView?: () => void;
     private state?: CloudSidebarState;
     private enterButton?: Button;
     private getButton?: Button;
@@ -35,6 +36,7 @@ export class SidebarView extends UIBase {
     initialize(close: () => void, actions: SidebarViewActions): void {
         this.bindUI();
         this.actions = actions;
+        this.closeView = close;
         this.enterButton = this.ui.at('bg/btn_enter', Button);
         this.getButton = this.ui.at('bg/btn_get', Button);
         this.noButton = this.ui.at('bg/btn_no', Button);
@@ -59,16 +61,20 @@ export class SidebarView extends UIBase {
 
     private async enter(): Promise<void> {
         if (this.busy || !this.actions) return;
+        const actions = this.actions;
+        const close = this.closeView;
         this.busy = true;
         this.enterButton!.interactable = false;
+        // Dismiss the panel immediately; entering the sidebar can keep the
+        // platform navigation open until the player returns.
+        close?.();
         try {
-            const state = await this.actions.enter();
+            const state = await actions.enter();
             if (!isValid(this, true)) return;
             this.renderState(state);
-            // if (state.state === 'get') ToastService.show(`已进入抖音侧边栏，可领取 ${state.rewardCoins} 金币`);
         } catch (error) {
             if (isValid(this, true) && this.state) this.renderState(this.state);
-            if (isValid(this, true)) ToastService.show(errorMessage(error));
+            ToastService.show(errorMessage(error));
         } finally {
             this.busy = false;
             if (isValid(this, true)) this.enterButton!.interactable = this.state?.state === 'enter';
@@ -119,6 +125,7 @@ export class SidebarView extends UIBase {
         if (this.midnightTimer !== undefined) clearTimeout(this.midnightTimer);
         this.midnightTimer = undefined;
         this.actions = undefined;
+        this.closeView = undefined;
         super.onDestroy();
     }
 }

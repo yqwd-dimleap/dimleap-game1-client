@@ -42,20 +42,29 @@ export class PlatformTT extends MiniGamePlatform implements SidebarPlatform, Rew
                 if (settled) return;
                 settled = true;
                 ad!.offClose?.(onClose);
+                ad!.offError?.(onError);
                 callback();
             };
             const onClose = (result?: { isEnded?: boolean }): void => {
                 finish(() => resolve(result === undefined || result.isEnded === true));
             };
+            const onError = (error: unknown): void => {
+                finish(() => reject(new PlatformLoginError(
+                    'REWARDED_AD_PLAYBACK_FAILED',
+                    `激励视频播放失败：${String((error as { errMsg?: unknown })?.errMsg ?? error)}`,
+                )));
+            };
             ad!.onClose(onClose);
+            ad!.onError?.(onError);
             const present = async (): Promise<void> => {
-                try {
-                    await ad!.show();
-                } catch (error) {
-                    if (!ad!.load) throw error;
-                    await ad!.load();
-                    await ad!.show();
+                if (ad!.load) {
+                    try {
+                        await ad!.load();
+                    } catch {
+                        // Some SDK versions can still reuse a cached creative after load fails.
+                    }
                 }
+                await ad!.show();
             };
             void present().catch(error => finish(() => reject(new PlatformLoginError(
                 'REWARDED_AD_SHOW_FAILED',

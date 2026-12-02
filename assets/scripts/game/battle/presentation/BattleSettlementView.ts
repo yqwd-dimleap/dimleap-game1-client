@@ -42,7 +42,6 @@ export class BattleSettlementView extends Component {
     private currentWinner?: 0 | 1 | 'draw';
     private currentReward?: SettlementReward;
     private doubleBusy = false;
-    private doubleAdCompleted = false;
     initialize(data: sp.SkeletonData, victoryArt: SpriteFrame, failureArt: SpriteFrame): void {
         const ui = this.ui ?? (this.ui = new ViewNodes(this.node));
         this.data = data;
@@ -61,7 +60,6 @@ export class BattleSettlementView extends Component {
         this.currentReward = reward;
         this.doubleActions = doubleActions;
         this.doubleBusy = false;
-        this.doubleAdCompleted = false;
         // The refreshed prefab keeps both result icons authored, but the Spine node
         // starts disabled so it does not render while the prefab is being assembled.
         // Treat a draw as the non-victory result until a dedicated draw asset exists.
@@ -209,34 +207,38 @@ export class BattleSettlementView extends Component {
         button.node.on(Button.EventType.CLICK, this.doubleClick);
     }
     private async claimDoubleReward(): Promise<void> {
-        if (this.doubleBusy || !this.doubleActions || !this.currentWinner) return;
+        if (this.doubleBusy || !this.doubleActions || this.currentWinner === undefined) return;
+        const actions = this.doubleActions;
+        const returnToLobby = this.back;
         this.doubleBusy = true;
         const button = this.doubleButton!;
         button.interactable = false;
+        let ad: Promise<boolean>;
         try {
-            if (!this.doubleAdCompleted) {
-                const completed = await this.doubleActions.showAd();
-                if (!completed) {
-                    ToastService.show('需完整观看广告才能领取双倍奖励');
-                    return;
-                }
-                this.doubleAdCompleted = true;
+            ad = actions.showAd();
+        } catch (error) {
+            ad = Promise.reject(error);
+        }
+        // Starting the rewarded ad and returning to the lobby happen together.
+        returnToLobby?.();
+        try {
+            if (!await ad) {
+                ToastService.show('需完整观看广告才能领取双倍奖励');
+                return;
             }
-            const result = await this.doubleActions.claim();
-            if (!isValid(this, true)) return;
+            const result = await actions.claim();
             if (!result.reward.ok) {
                 ToastService.show(result.detail);
                 return;
             }
-            this.renderReward(result.reward);
-            this.currentReward = result.reward;
-            if (this.detail) this.detail.string = result.detail;
-            this.doubleAdCompleted = false;
+            if (isValid(this, true)) {
+                this.renderReward(result.reward);
+                this.currentReward = result.reward;
+                if (this.detail) this.detail.string = result.detail;
+            }
             ToastService.show('双倍奖励领取成功');
-            // Double-reward success exits the settlement exactly like btn_back.
-            this.back?.();
         } catch (error) {
-            if (isValid(this, true)) ToastService.show(`双倍奖励领取失败：${String(error)}`);
+            ToastService.show(`双倍奖励领取失败：${String(error)}`);
         } finally {
             this.doubleBusy = false;
             if (isValid(button, true) && button.node.active) button.interactable = true;

@@ -1,5 +1,5 @@
 import { Button, instantiate, isValid, Node, Prefab, SpriteFrame, UITransform, Vec3, sp } from 'cc';
-import { HeroId, HEROES, DEPLOYABLE_HERO_IDS } from '../../model/config/PrototypeConfig';
+import { HeroId, DEPLOYABLE_HERO_IDS } from '../../model/config/PrototypeConfig';
 import { HeroProgressStore, heroStats } from '../../model/hero/HeroProgress';
 import { HeroCardArt, HeroCardView } from './HeroCardView';
 import { LineupHeroCardView } from './LineupHeroCardView';
@@ -160,7 +160,7 @@ export class HeroCollectionPanel {
     private beginReplace(id: HeroId, point: Vec3, source: Node): void {
         if (this.disposed || this.placementPending || !this.replaceNode || !this.replaceView) return;
         if (!this.store.isUnlocked(id)) {
-            ToastService.show(`${HEROES[id].name}尚未解锁`);
+            ToastService.show('英雄未解锁');
             return;
         }
         this.hide();
@@ -224,6 +224,10 @@ export class HeroCollectionPanel {
     }
 
     private open(id: HeroId, anchor: Node): void {
+        if (!this.store.isUnlocked(id)) {
+            ToastService.show('英雄未解锁');
+            return;
+        }
         void this.openAsync(id, anchor);
     }
 
