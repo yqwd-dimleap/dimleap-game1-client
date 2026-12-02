@@ -213,14 +213,14 @@ export class BattleSettlementView extends Component {
         this.doubleBusy = true;
         const button = this.doubleButton!;
         button.interactable = false;
+        const backButton = this.backNode?.getComponent(Button);
+        if (backButton) backButton.interactable = false;
         let ad: Promise<boolean>;
         try {
             ad = actions.showAd();
         } catch (error) {
             ad = Promise.reject(error);
         }
-        // Starting the rewarded ad and returning to the lobby happen together.
-        returnToLobby?.();
         try {
             if (!await ad) {
                 ToastService.show('需完整观看广告才能领取双倍奖励');
@@ -240,8 +240,11 @@ export class BattleSettlementView extends Component {
         } catch (error) {
             ToastService.show(`双倍奖励领取失败：${String(error)}`);
         } finally {
-            this.doubleBusy = false;
-            if (isValid(button, true) && button.node.active) button.interactable = true;
+            // Keep the settlement visible while the ad is playing and, after a
+            // completed view, while the server confirms the doubled reward.
+            // Closing/skipping or failing the ad also ends at the lobby, but never
+            // re-enable the button during this one-shot flow.
+            returnToLobby?.();
         }
     }
     private unbindDoubleReward(): void {

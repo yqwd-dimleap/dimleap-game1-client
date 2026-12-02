@@ -1,5 +1,6 @@
 import { Button, instantiate, isValid, Node, Prefab, SpriteFrame, UITransform, Vec3, sp } from 'cc';
 import { HeroId, DEPLOYABLE_HERO_IDS } from '../../model/config/PrototypeConfig';
+import { GameTables, HERO_TABLE_IDS } from '../../model/config/GameTables';
 import { HeroProgressStore, heroStats } from '../../model/hero/HeroProgress';
 import { HeroCardArt, HeroCardView } from './HeroCardView';
 import { LineupHeroCardView } from './LineupHeroCardView';
@@ -346,7 +347,17 @@ export class HeroCollectionPanel {
     refresh(): void {
         if (this.disposed) return;
         const progress = this.store.snapshot();
+        // Keep card instances bound to their heroes; only their display positions change.
+        const sortedIds = [...DEPLOYABLE_HERO_IDS].sort((a, b) =>
+            Number(progress.heroes[b].unlocked) - Number(progress.heroes[a].unlocked) ||
+            GameTables.current.hero(b).tier - GameTables.current.hero(a).tier ||
+            progress.heroes[b].level - progress.heroes[a].level ||
+            HERO_TABLE_IDS[a] - HERO_TABLE_IDS[b]);
+        const positions = new Map(sortedIds.map((id, index) => [id, index]));
         DEPLOYABLE_HERO_IDS.forEach((id, i) => {
+            const position = positions.get(id)!;
+            this.cards[i].node.setPosition(-270 + position % 4 * 180, -128 - Math.floor(position / 4) * 240);
+            this.cards[i].node.setSiblingIndex(position);
             this.cards[i].render(heroStats(id, progress.heroes[id].level), progress.heroes[id],
                 this.assets.icons[i] ?? null, this.assets.cardArt);
         });

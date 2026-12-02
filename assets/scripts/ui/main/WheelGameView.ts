@@ -7,8 +7,11 @@ import { ToastService } from '../common/ToastService';
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SLOT_ANGLE = 360 / 8;
-const SPIN_FAST_SECONDS = 3;
-const SPIN_SLOW_SECONDS = 2;
+const SPIN_ACCELERATE_SECONDS = .9;
+const SPIN_CRUISE_SECONDS = 1.4;
+const SPIN_DECELERATE_SECONDS = 2.7;
+const SPIN_ACCELERATE_DISTANCE = .1154;
+const SPIN_CRUISE_DISTANCE = .5385;
 const PAID_COST = 200;
 
 export interface WheelGameViewActions {
@@ -49,6 +52,7 @@ export class WheelGameView extends UIBase {
     private actions?: WheelGameViewActions;
     private state?: CloudWheelState;
     private wheel?: Node;
+    private closeButton?: Button;
     private lotteryButton?: Button;
     private freeButton?: Button;
     private leftTimes?: Label;
@@ -64,12 +68,13 @@ export class WheelGameView extends UIBase {
         this.actions = actions;
         this.supportsAd = actions.supportsAd;
         this.wheel = this.ui.path('wheel_node/wheel_bg');
+        this.closeButton = this.ui.at('wheel_node/btn_close', Button);
         this.lotteryButton = this.ui.at('wheel_node/btn_lottery', Button);
         this.freeButton = this.ui.at('wheel_node/btn_free', Button);
         this.freeButton.node.active = this.supportsAd;
         this.leftTimes = this.ui.at('wheel_node/wheel_point/left_times', Label);
         this.leftTimes.string = '10';
-        this.click('wheel_node/btn_close', close);
+        this.click('wheel_node/btn_close', () => { if (!this.busy) close(); });
         this.click('wheel_node/btn_lottery', () => { void this.draw('paid'); });
         this.click('wheel_node/btn_free', () => { void this.draw('free'); });
         this.scheduleMidnightReset();
@@ -170,11 +175,13 @@ export class WheelGameView extends UIBase {
         // Use whole clockwise turns before easing into the configured slot.
         while (start - final < 8 * 360) final -= 360;
         const total = start - final;
-        const fastEnd = start - (total - 2 * 360);
+        const accelerateEnd = start - total * SPIN_ACCELERATE_DISTANCE;
+        const cruiseEnd = start - total * (SPIN_ACCELERATE_DISTANCE + SPIN_CRUISE_DISTANCE);
         return new Promise(resolve => {
             tween(wheel)
-                .to(SPIN_FAST_SECONDS, { angle: fastEnd }, { easing: 'linear' })
-                .to(SPIN_SLOW_SECONDS, { angle: final }, { easing: 'quadOut' })
+                .to(SPIN_ACCELERATE_SECONDS, { angle: accelerateEnd }, { easing: 'cubicIn' })
+                .to(SPIN_CRUISE_SECONDS, { angle: cruiseEnd }, { easing: 'linear' })
+                .to(SPIN_DECELERATE_SECONDS, { angle: final }, { easing: 'cubicOut' })
                 .call(() => {
                     if (isValid(wheel, true)) wheel.angle = final;
                     resolve();
@@ -192,6 +199,7 @@ export class WheelGameView extends UIBase {
 
     private setBusy(busy: boolean): void {
         this.busy = busy;
+        if (this.closeButton) this.closeButton.interactable = !busy;
         if (this.lotteryButton) this.lotteryButton.interactable = !busy;
         if (this.freeButton) this.freeButton.interactable = !busy && this.supportsAd;
     }
