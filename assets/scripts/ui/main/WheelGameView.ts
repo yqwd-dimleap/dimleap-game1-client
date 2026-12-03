@@ -1,4 +1,5 @@
 import { _decorator, Button, isValid, Label, Node, Sprite, SpriteFrame, tween, Tween } from 'cc';
+import { AudioService } from '../../audio/AudioService';
 import { GameTables } from '../../model/config/GameTables';
 import type { CloudWheelDraw, CloudWheelDrawMode, CloudWheelState } from '../../net/CloudTypes';
 import { UIBase } from '../UIBase';
@@ -168,6 +169,7 @@ export class WheelGameView extends UIBase {
 
     private spinTo(slot: number): Promise<void> {
         const wheel = this.wheel!;
+        AudioService.play('wheelSpin', .72, 0);
         Tween.stopAllByTarget(wheel);
         const desired = (Math.max(1, Math.min(8, slot)) - 1) * SLOT_ANGLE + randomStopOffset(Math.random);
         const start = wheel.angle;

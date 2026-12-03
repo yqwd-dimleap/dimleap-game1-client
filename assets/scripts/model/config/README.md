@@ -1,6 +1,6 @@
 # 配置入口
 
-Excel 源表位于工程 excel；生成 JSON 位于 `assets/resources/config/game`，作为启动必需数据随主包发布；可选生成 TypeScript 位于 `tools/generated/tables`，不进入运行时构建。生成文件不得手改。
+Excel 源表位于工程 excel；生成 JSON 位于 `assets/bundles/remote/config_bundle`，通过远程 `config_bundle` 加载，便于频繁调整数值而无需重新提交主包审核；可选生成 TypeScript 位于 `tools/generated/tables`，不进入运行时构建。生成文件不得手改。
 
 GameApp 在启动界面绘制后并行加载 hero_config、hero_level_config、item_config、ai_difficulty_config、rank_config、season_merit_reward 六张 JSON。GameTables 验证全量数据和关联成功后发布只读快照，随后初始化存档；失败走启动重试，旧快照不会被半份数据替换。临时 ResourceScope 随后释放 JsonAsset 引用，纯数据继续使用。
 

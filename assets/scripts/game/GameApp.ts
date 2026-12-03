@@ -14,6 +14,7 @@ import type {
 } from '../net/CloudTypes';
 import { createPlatform } from '../sdk/PlatformFactory';
 import { isRewardedAdPlatform, isSidebarPlatform } from '../sdk/Platform';
+import { GravityManager } from '../sdk/GravityManager';
 import { MemoryGuard } from '../sdk/MemoryGuard';
 import { bindCoinWallet } from '../ui/main/PlayerGoldView';
 import { StartupTrace } from '../core/StartupTrace';
@@ -25,6 +26,7 @@ import { HERO_IDS, HeroId } from '../model/config/PrototypeConfig';
 import { TutorialStateStore } from '../core/TutorialState';
 import { DEBUG } from 'cc/env';
 import { AudioService } from '../audio/AudioService';
+import { BUNDLES } from '../core/Bundles';
 
 export interface AppEvents {
     'match:finished': { winner: 0 | 1 };
@@ -96,10 +98,7 @@ export class GameApp {
             this.api = new Api(this.platform, resolveApiBaseUrl(this.config));
             this.cloud = new CloudClient(this.api, this.platform);
             const rows = await Promise.all(GAME_TABLE_NAMES.map(async name => {
-                const json = await new Promise<JsonAsset>((resolve, reject) => {
-                    resources.load(`config/game/${name}`, JsonAsset,
-                        (error, value) => error ? reject(error) : resolve(value));
-                });
+                const json = await this.res.load(BUNDLES.config, name, JsonAsset);
                 return [name, json.json] as const;
             }));
             const documents = {} as TableDocuments;
@@ -177,7 +176,16 @@ export class GameApp {
 
     async prepareSession(): Promise<void> {
         if (this.sessionReady && this.profile) return;
-        await this.refreshBootstrap();
+        const state = await this.cloud.bootstrap();
+        this.applyBootstrap(state);
+        const openid = state.analyticsClientId || this.cloud.analyticsClientId;
+        GravityManager.instance.start({
+            platform: this.platform.kind,
+            openid,
+            name: state.player.nickname,
+            isNewUser: this.cloud.loginCreated,
+            config: this.config,
+        });
         this.sessionReady = true;
         StartupTrace.mark('session-ready');
     }

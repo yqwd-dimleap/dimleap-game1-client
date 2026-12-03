@@ -19,6 +19,11 @@ export interface AppConfig {
     remoteVersion: string;
     /** Douyin rewarded-video placement used to unlock the daily free wheel draw. */
     douyinRewardedAdUnitId?: string;
+    /** Gravity Engine options; startup remains Douyin-only even if this object exists. */
+    gravity?: {
+        enabled: boolean;
+        accessToken: string;
+    };
     /** Runtime loading and build checks share this delivery manifest. */
     bundles: Record<string, BundleDefinition>;
 }
@@ -32,6 +37,13 @@ export function parseConfig(value: unknown): AppConfig {
     if (c.douyinRewardedAdUnitId !== undefined &&
         (typeof c.douyinRewardedAdUnitId !== 'string' || c.douyinRewardedAdUnitId.length > 128))
         throw new Error('Invalid Douyin rewarded ad unit id');
+    if (c.gravity !== undefined) {
+        if (!c.gravity || typeof c.gravity !== 'object' || typeof c.gravity.enabled !== 'boolean' ||
+            typeof c.gravity.accessToken !== 'string')
+            throw new Error('Invalid Gravity configuration');
+        if (c.gravity.enabled && (!c.gravity.accessToken.trim() || c.gravity.accessToken.length > 256))
+            throw new Error('Invalid Gravity access token');
+    }
     for (const key of ['web', 'wx', 'tt'] as const) {
         const url = c.remoteBaseUrl[key];
         if (typeof url !== 'string' || (url && !/^https:\/\//.test(url))) throw new Error(`Invalid CDN URL: ${key}`);

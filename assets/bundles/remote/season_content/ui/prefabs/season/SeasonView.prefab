@@ -420,7 +420,7 @@
     },
     "_contentSize": {
       "__type__": "cc.Size",
-      "width": 206.85546875,
+      "width": 0,
       "height": 27.72
     },
     "_anchorPoint": {
@@ -456,7 +456,7 @@
       "b": 255,
       "a": 255
     },
-    "_string": "2026.12.04-2026.12.10",
+    "_string": "",
     "_horizontalAlign": 1,
     "_verticalAlign": 1,
     "_actualFontSize": 20,
@@ -2815,7 +2815,7 @@
     },
     "_contentSize": {
       "__type__": "cc.Size",
-      "width": 750,
+      "width": 750.0000000000001,
       "height": 1334
     },
     "_anchorPoint": {

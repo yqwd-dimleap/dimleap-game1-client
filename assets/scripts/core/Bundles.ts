@@ -1,5 +1,6 @@
 /** Runtime bundle names shared by loading, routing, and feature code. */
 export const BUNDLES = {
+    config: 'config_bundle',
     ui: 'ui_bundle',
     settings: 'settings_ui',
     heroes: 'heroes_bundle',

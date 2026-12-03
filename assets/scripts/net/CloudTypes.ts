@@ -15,6 +15,8 @@ export interface CloudBootstrap {
     heroes: Record<string, CloudHeroProgress>;
     season: { seasonId: string; merit: number; claimedMilestoneIds: string[] };
     configVersion: string;
+    /** Server-verified Douyin openid exposed for client analytics only when provider is tt. */
+    analyticsClientId?: string;
 }
 export interface CloudDifficulty {
     difficultyId: number;

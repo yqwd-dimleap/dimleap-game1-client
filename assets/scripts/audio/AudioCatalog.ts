@@ -24,6 +24,9 @@ export const AUDIO_CLIPS = {
     lootDrop: 'loot_drop',              // 战利品掉落
     textDrop: 'text_drop',              // 文字飘出
 
+    // —— 转盘 ——
+    wheelSpin: 'wheel_bg',              // 转盘开始旋转
+
     // —— 战斗节奏 ——
     battleStart: 'battle_start',        // 战斗开始
     roundStart: 'round_start',          // 回合（Round）开始
@@ -86,6 +89,7 @@ export const AUDIO_CUES = {
     popupShow: [AUDIO_CLIPS.show, AUDIO_CLIPS.popupShow],     // 弹窗展示/回合战平提示
     rewardClaim: [AUDIO_CLIPS.rewardClaim],                   // 领取奖励
     rewardDrop: [AUDIO_CLIPS.lootDrop, AUDIO_CLIPS.textDrop], // 奖励掉落
+    wheelSpin: [AUDIO_CLIPS.wheelSpin],                       // 转盘开始旋转
     battleStart: [AUDIO_CLIPS.battleStart],                   // 对局开始
     roundStart: [AUDIO_CLIPS.roundStart],                     // 回合开始
     turnStart: [AUDIO_CLIPS.turnStart],                       // VS 转场/出手开始

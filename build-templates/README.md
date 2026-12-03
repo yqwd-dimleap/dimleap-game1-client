@@ -1,6 +1,7 @@
 # 构建模板预留
 
-双端目前使用 Creator 3.8.8 自带模板。项目没有覆盖 `game.js`、`game.json` 或引擎适配器。
+抖音小游戏在 Creator 3.8.8 自带模板上覆盖 `game.ejs`，仅增加 Gravity Engine 的按需加载入口；
+SDK 文件位于 `bytedance-mini-game/gravity/`。微信端继续使用自带模板。
 `subpackages` 由 Asset Bundle 构建配置生成；手写空数组覆盖会破坏分包。
 
 确有模板差异时，再在 `wechatgame/` 或 `bytedance-mini-game/` 添加最小覆盖文件。

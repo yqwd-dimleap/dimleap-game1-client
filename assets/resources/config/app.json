@@ -2,11 +2,16 @@
   "version": "0.2.0-prototype",
   "minimumClientVersion": "0.2.0-prototype",
   "apiBaseUrl": "https://api.0ygame.cn/api/v1",
-"devApiBaseUrl": "http://127.0.0.1:3000/api/v1",
+  "devApiBaseUrl": "http://127.0.0.1:3000/api/v1",
   "remoteBaseUrl": { "web": "https://0ygame.cn", "wx": "https://gameweb.0ygame.cn", "tt": "https://gameweb.0ygame.cn" },
-  "remoteVersion": "1.2.0",
+  "remoteVersion": "1.3.0",
   "douyinRewardedAdUnitId": "3c5ctf35m5b2p20k2q",
+  "gravity": {
+    "enabled": true,
+    "accessToken": "zi0pHmwOcbmvB7t2E6ZxenYaqJLpRivf"
+  },
   "bundles": {
+    "config_bundle": { "delivery": "remote", "priority": 4, "dependencies": [] },
     "ui_bundle": { "delivery": "subpackage", "priority": 6, "dependencies": [] },
     "settings_ui": { "delivery": "remote", "priority": 4, "dependencies": ["ui_bundle"] },
     "heroes_bundle": { "delivery": "remote", "priority": 4, "dependencies": ["ui_bundle"] },

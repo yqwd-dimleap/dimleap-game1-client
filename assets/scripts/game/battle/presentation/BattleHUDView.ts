@@ -35,12 +35,13 @@ export class BattleHUDView extends Component {
     initialize(match: BattleMatch, onPause: () => void, forceWinner?: (winner: Team) => void, allowPause = true): void {
         this.dispose(); this.onPause = onPause;
         this.forceWinner = forceWinner;
-        this.pauseNode = this.node.getChildByPath('battle_info/btn_pause')
+        this.pauseNode = this.node.getChildByPath('battle_info/blue_cd_node/btn_pause')
+            ?? this.node.getChildByPath('battle_info/btn_pause')
             ?? this.node.getChildByName('btn_pause')
             ?? this.node.getChildByName('Button')
             ?? undefined;
         if (!this.pauseNode?.getComponent(Button))
-            throw new Error('BattleHUD requires battle_info/btn_pause (or legacy btn_pause/Button)');
+            throw new Error('BattleHUD requires battle_info/blue_cd_node/btn_pause (or legacy btn_pause/Button)');
         this.pauseNode.active = allowPause;
         if (allowPause) this.pauseNode.on(Button.EventType.CLICK, onPause);
         this.roundTurnBanner = this.nodes.at('round_1_ani', sp.Skeleton);
@@ -51,14 +52,17 @@ export class BattleHUDView extends Component {
         this.nodes.at('battle_info/BluePlayerName', Label).string = match.blue.nickname;
         this.nodes.at('battle_info/RedPlayerName', Label).string = match.red.nickname;
         this.redWinNode = this.nodes.path('btn_red_win'); this.blueWinNode = this.nodes.path('btn_blue_win');
-        this.blueCd = this.node.getChildByPath('battle_info/blue_cd') ?? this.node.getChildByName('blue_cd') ?? undefined;
+        this.blueCd = this.node.getChildByPath('battle_info/blue_cd_node/blue_cd')
+            ?? this.node.getChildByPath('battle_info/blue_cd')
+            ?? this.node.getChildByName('blue_cd')
+            ?? undefined;
         this.redCd = this.node.getChildByPath('battle_info/red_cd') ?? this.node.getChildByName('red_cd') ?? undefined;
         this.blueCdBar = this.blueCd?.getChildByPath('ProgressBar')?.getComponent(ProgressBar) ?? undefined;
         this.redCdBar = this.redCd?.getChildByPath('ProgressBar')?.getComponent(ProgressBar) ?? undefined;
         this.blueCdLabel = this.blueCd?.getChildByPath('ProgressBar/cd')?.getComponent(Label) ?? undefined;
         this.redCdLabel = this.redCd?.getChildByPath('ProgressBar/cd')?.getComponent(Label) ?? undefined;
         if (!this.blueCd || !this.redCd || !this.blueCdBar || !this.redCdBar || !this.blueCdLabel || !this.redCdLabel)
-            throw new Error('BattleHUD requires battle_info/blue_cd and battle_info/red_cd countdown nodes');
+            throw new Error('BattleHUD requires battle_info/blue_cd_node/blue_cd and battle_info/red_cd countdown nodes');
         this.hideCountdown();
         // 强制胜负只是 GM 工具，总开关关闭时整颗节点隐藏，避免误触。
         this.redWinNode.active = GM_VISIBLE; this.blueWinNode.active = GM_VISIBLE;

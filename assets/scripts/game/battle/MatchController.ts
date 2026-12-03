@@ -1037,6 +1037,11 @@ export class MatchController extends Component {
     private handlePlayerTimeout(): boolean {
         this.session.playerTimeouts++;
         if (this.session.playerTimeouts < MAX_PLAYER_TIMEOUTS) return false;
+        const app = GameApp.instance;
+        if (app.isTutorialBattle) {
+            app.completeTutorial();
+            this.finishTutorialGuide();
+        }
         this.seriesFinalized = true;
         this.session.phase = 'result';
         this.hud.hideCountdown();

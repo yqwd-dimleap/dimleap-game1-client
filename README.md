@@ -83,6 +83,11 @@ AppID/AppSecret 调用平台 `code2session`。平台密钥、`session_key` 和�
 “已进入”；奖励每天按北京时间 0 点刷新，服务端限制每个玩家每天领取一次 200 金币。
 `HomeView/btn_cebianlan` 仅在 Web 预览和抖音小游戏显示，微信小游戏运行时自动隐藏。
 
+Gravity Engine 只随抖音小游戏构建加载。客户端从 `/auth/login` 或 `/player/bootstrap`
+取得服务端 `code2session` 验证后的真实抖音 `openid`，将其作为 Gravity `clientId` 初始化；
+首次业务注册由 `created=true` 触发 `registerEvent()`。Gravity access token 配置在
+`assets/resources/config/app.json`，AppSecret、`session_key` 与媒体 access token 不得进入客户端。
+
 ## 远程资源版本目录
 
 远程包使用不可变版本目录，禁止用新构建覆盖线上同名目录。CDN 结构如下：
