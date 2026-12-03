@@ -56,6 +56,7 @@ export class RoundSettlementView extends Component {
         const background = this.nodes.at('background_ani', sp.Skeleton);
         background.node.active = true;
         background.setAnimationCacheMode(sp.Skeleton.AnimationCacheMode.REALTIME);
+        AudioService.play('roudVs', 1, 0);
         await this.playClip(background, 'di_1', false);
         if (request !== this.playRequest || !isValid(this, true)) return;
         background.setAnimation(0, 'di_2', true);
@@ -80,9 +81,8 @@ export class RoundSettlementView extends Component {
             this.move(red, redHome, .5),
         ]);
         if (request !== this.playRequest || !isValid(this, true)) return;
-        const closingAnimation = this.playClip(background, 'di_3', false);
         AudioService.play('roudVs', 1, 0);
-        await closingAnimation;
+        await this.playClip(background, 'di_3', false);
         if (request !== this.playRequest || !isValid(this, true)) return;
         this.clearArrows();
         this.node.active = false;

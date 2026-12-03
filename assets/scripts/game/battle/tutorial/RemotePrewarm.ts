@@ -54,12 +54,10 @@ export class RemoteContentPrewarm {
             if (!shouldRun()) return;
             await nextIdle();
             if (!shouldRun()) return;
-            const configBundles = Array.from(new Set([
-                BUNDLES.battleRuntime,
-                ...Object.entries(app.config.bundles)
-                    .filter(([, definition]) => definition.delivery === 'remote')
-                    .map(([name]) => name),
-            ]));
+            const remoteBundles = Object.entries(app.config.bundles)
+                .filter(([, definition]) => definition.delivery === 'remote')
+                .map(([name]) => name);
+            const configBundles = Array.from(new Set([BUNDLES.battleRuntime, ...remoteBundles]));
             console.info('[RemotePrewarm] idle prewarm begin');
             console.info(`[RemotePrewarm] bundle config prewarm begin (${configBundles.length}): ` +
                 configBundles.join(', '));
@@ -104,8 +102,10 @@ export class RemoteContentPrewarm {
             if (!shouldRun()) return;
             await this.prewarmBattleMaps(app, shouldRun);
             if (!shouldRun()) return;
+            await this.prewarmFullRemoteBundles(app, remoteBundles, shouldRun);
+            if (!shouldRun()) return;
             this.completed = true;
-            console.info('[RemotePrewarm] idle prewarm complete');
+            console.info(`[RemotePrewarm] idle prewarm complete | remoteBundles=${remoteBundles.join(',')}`);
         })();
         this.pending = task;
         const clear = (): void => { if (this.pending === task) this.pending = undefined; };
@@ -119,11 +119,19 @@ export class RemoteContentPrewarm {
         label: string,
     ): Promise<void> {
         return new Promise((resolve, reject) => {
-            let lastLogged = 0;
-            bundle.preload([...paths], type, (finished, total) => {
-                if (finished < total && finished - lastLogged < 4) return;
-                lastLogged = finished;
-                console.info(`[RemotePrewarm] asset download progress: ${label} | ${finished}/${total}`);
+            const requestedByUuid = new Map<string, string>();
+            for (const requestedPath of paths) {
+                const info = bundle.getInfoWithPath(requestedPath, type);
+                if (info?.uuid) requestedByUuid.set(info.uuid, requestedPath);
+            }
+            const started = Date.now();
+            bundle.preload([...paths], type, (finished, total, item) => {
+                const file = item.url || `${item.uuid}${item.ext}`;
+                const requestedPath = requestedByUuid.get(item.uuid) || '-';
+                console.info(`[RemotePrewarm] asset file complete: ${label} | ` +
+                    `progress=${finished}/${total} | asset=${requestedPath} | file=${file} | ` +
+                    `uuid=${item.uuid} | type=${item.isNative ? 'native' : 'import'} | ` +
+                    `elapsedMs=${Date.now() - started}`);
             }, error => error ? reject(error) : resolve());
         });
     }
@@ -152,6 +160,42 @@ export class RemoteContentPrewarm {
             console.info(`[RemotePrewarm] battle maps ready (${loaded} maps, ${Date.now() - started}ms)`);
     }
 
+    private static async prewarmFullRemoteBundles(
+        app: GameApp,
+        names: readonly string[],
+        shouldRun: () => boolean,
+    ): Promise<void> {
+        for (const name of names) {
+            if (!shouldRun()) return;
+            const started = Date.now();
+            try {
+                const bundle = await app.res.bundle(name);
+                const infos = bundle.getDirWithPath('', null);
+                const byType = new Map<Constructor<Asset>, Set<string>>();
+                for (const info of infos) {
+                    if (!info.ctor) continue;
+                    const paths = byType.get(info.ctor) ?? new Set<string>();
+                    paths.add(info.path);
+                    byType.set(info.ctor, paths);
+                }
+                console.info(`[RemotePrewarm] full bundle begin: ${name} | ` +
+                    `assets=${infos.length} | groups=${byType.size}`);
+                let queued = 0;
+                await this.runLimited(Array.from(byType).map(([type, paths]) => async () => {
+                    queued += await this.preloadBatches(
+                        app, name, Array.from(paths), type, shouldRun, ASSET_BATCH_SIZE,
+                    );
+                }), ASSET_GROUP_CONCURRENCY, shouldRun);
+                console.info(`[RemotePrewarm] full bundle complete: ${name} | ` +
+                    `assets=${infos.length} | newlyQueued=${queued} | elapsedMs=${Date.now() - started}`);
+            } catch (error) {
+                console.warn(`[RemotePrewarm] full bundle failed: ${name} | ` +
+                    `elapsedMs=${Date.now() - started}`, error);
+            }
+            await nextIdle();
+        }
+    }
+
     private static async preloadBatches<T extends Asset>(
         app: GameApp,
         name: string,
@@ -160,7 +204,8 @@ export class RemoteContentPrewarm {
         shouldRun: () => boolean,
         batchSize: number,
     ): Promise<number> {
-        const pending = paths.filter(path => !this.preloaded.has(`${name}:${path}`));
+        const keyFor = (path: string): string => `${name}:${type.name}:${path}`;
+        const pending = paths.filter(path => !this.preloaded.has(keyFor(path)));
         if (pending.length === 0) return 0;
         let loaded = 0;
         try {
@@ -175,7 +220,7 @@ export class RemoteContentPrewarm {
                     // Speculative content stays in the bundle cache and is not retained by
                     // the application scope, so unused settings/maps can still be reclaimed.
                     await this.preload(bundle, batch, type, name);
-                    for (const path of batch) this.preloaded.add(`${name}:${path}`);
+                    for (const path of batch) this.preloaded.add(keyFor(path));
                     loaded += batch.length;
                     console.info(`[RemotePrewarm] asset download complete: ${name} | ` +
                         `assets=${batch.length} | progress=${loaded}/${pending.length} | ` +

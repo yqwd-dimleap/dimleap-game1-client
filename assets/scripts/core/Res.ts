@@ -195,10 +195,12 @@ export class Res {
     private async loadAsset<T extends Asset>(bundleName: string, path: string, type: Constructor<T>, progress?: LoadProgress,
         priority: LoadPriority = 'normal', cancelled?: () => boolean): Promise<T> {
         const key = `${bundleName}:${path}`;
+        const remote = this.config.bundles[bundleName]?.delivery === 'remote';
         let pending = this.assets.get(type);
         if (!pending) { pending = new Map(); this.assets.set(type, pending); }
         const shared = pending.get(key);
         if (shared) {
+            if (remote) console.info(`[Res] asset join-inflight: ${bundleName}/${path}`);
             if (cancelled) shared.cancellations.add(cancelled);
             try {
                 const asset = await shared.promise as T;
@@ -210,15 +212,35 @@ export class Res {
         }
         const cancellations = new Set<() => boolean>();
         if (cancelled) cancellations.add(cancelled);
+        const requestStarted = Date.now();
+        if (remote) console.info(`[Res] asset download start: ${bundleName}/${path}`);
         const created: SharedAssetLoad = {
             cancellations,
             promise: this.queue.schedule(async () => {
                 return this.withBundleRetry(bundleName, bundle => {
                     const cached = bundle.get(path, type);
-                    if (cached) { progress?.(1, 1); return Promise.resolve(cached); }
+                    if (cached) {
+                        if (remote) console.info(`[Res] asset bundle-cache-hit: ${bundleName}/${path}`);
+                        progress?.(1, 1);
+                        return Promise.resolve(cached);
+                    }
                     return new Promise<T>((resolve, reject) => bundle.load(path, type,
-                        (finished, total) => progress?.(finished, total),
-                        (error, asset) => error ? reject(error) : resolve(asset)));
+                        (finished, total, item) => {
+                            progress?.(finished, total);
+                            if (!remote) return;
+                            const file = item.url || `${item.uuid}${item.ext}`;
+                            console.info(`[Res] asset file complete: ${bundleName}/${path} | ` +
+                                `progress=${finished}/${total} | file=${file} | uuid=${item.uuid} | ` +
+                                `type=${item.isNative ? 'native' : 'import'} | ` +
+                                `elapsedMs=${Date.now() - requestStarted}`);
+                        },
+                        (error, asset) => {
+                            if (error) {
+                                if (remote) console.warn(`[Res] asset download failed: ${bundleName}/${path} | ` +
+                                    `elapsedMs=${Date.now() - requestStarted} | error=${error.message}`);
+                                reject(error);
+                            } else resolve(asset);
+                        }));
                 });
             }, priority, () => cancellations.size > 0 && Array.from(cancellations).every(test => test())),
         };

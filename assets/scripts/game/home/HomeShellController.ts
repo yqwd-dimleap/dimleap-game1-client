@@ -20,6 +20,13 @@ export class HomeShellController extends Component {
     private router?: MainPageRouter;
     private shell?: MainShellView;
     private selection = 0;
+    onLoad(): void {
+        // The boot loader owns the loading cover. If this scene is entered from
+        // battle, hide its startup art before the first frame so returning from
+        // settlement never flashes the loading background.
+        const startupBackground = this.node.getChildByName('StartupBackground');
+        if (startupBackground) startupBackground.active = false;
+    }
     async start(): Promise<void> {
         try {
             const app = GameApp.instance;
@@ -33,8 +40,6 @@ export class HomeShellController extends Component {
             const view = instantiate(prefab); this.node.addChild(view);
             this.shell = view.getComponent(MainShellView) ?? undefined;
             if (!this.shell) throw new Error('MainShell requires MainShellView');
-            const startupBackground = this.node.getChildByName('StartupBackground');
-            if (startupBackground) startupBackground.active = false;
             this.shell.initialize(page => { void this.select(page); });
             const modalNode = instantiate(modalPrefab); view.addChild(modalNode);
             const modals = modalNode.getComponent(ModalHost);
