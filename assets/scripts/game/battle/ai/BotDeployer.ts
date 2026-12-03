@@ -1,5 +1,5 @@
 import type { AIRow } from '../../../model/config/GameTables';
-import { arenaEdges, bonusAt, Deployment, distance, HeroId, HEROES, Point, RULES, Team, Zone, ZONES, isDeployableHero } from '../../../model/config/PrototypeConfig';
+import { arenaEdges, bonusAt, Deployment, distance, HeroId, HEROES, Point, RULES, Team, Zone, ZONES } from '../../../model/config/PrototypeConfig';
 import { canEnterArena, clampedPull, predictLanding, Shot, shotFromDrag } from '../../../model/battle/ThrowMath';
 import type { CombatObstacle } from '../../../model/battle/CombatCollision';
 
@@ -24,7 +24,8 @@ const clampNumber = (value: number, minimum: number, maximum: number): number =>
 export function planBotShot(start: Point, tokens: Deployment[], available: HeroId[], team: Team, zones: readonly Zone[] = ZONES,
     geometry?: BotLaunchGeometry, difficulty?: Readonly<AIRow>, random: () => number = Math.random,
     obstacles: readonly CombatObstacle[] = [], usedHeroes: readonly HeroId[] = []): BotPlan {
-    available = Array.from(new Set(available.filter(isDeployableHero)));
+    // The caller supplies the authoritative AI pool; player unlock state must not filter it.
+    available = Array.from(new Set(available));
     if (!available.length) throw new Error('Bot has no affordable cards');
     const targets = [
         ...zones.map(z => {

@@ -222,7 +222,16 @@ export class GameApp {
 
     async showRewardedAd(): Promise<boolean> {
         if (!isRewardedAdPlatform(this.platform)) throw new Error('当前平台不支持激励视频广告');
-        return this.platform.showRewardedAd(this.config.douyinRewardedAdUnitId ?? '');
+        const adUnitId = this.config.douyinRewardedAdUnitId ?? '';
+        AudioService.pauseMusic();
+        try {
+            const completed = await this.platform.showRewardedAd(adUnitId);
+            // Report every closed creative; completion is already enforced by the caller.
+            GravityManager.instance.reportRewardedAd(adUnitId);
+            return completed;
+        } finally {
+            AudioService.resumeMusic();
+        }
     }
 
     async drawWheel(mode: CloudWheelDrawMode, requestId: string, chargedCoins = 0): Promise<CloudWheelDraw> {

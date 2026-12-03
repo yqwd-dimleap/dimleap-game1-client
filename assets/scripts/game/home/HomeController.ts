@@ -3,6 +3,7 @@ import { ResourceScope } from '../../core/ResourceScope';
 import { BUNDLES } from '../../core/Bundles';
 import { createBattleMatch } from '../../model/battle/BattleMatch';
 import { MatchView } from '../battle/presentation/MatchView';
+import { MatchOverlayHandoff } from '../battle/MatchOverlayHandoff';
 import { MATCH_SPINE_PATH } from '../battle/BattleContent';
 import { StartupTrace } from '../../core/StartupTrace';
 import { UIBase } from '../../ui/UIBase';
@@ -108,13 +109,15 @@ export class HomeController extends UIBase {
             this.battleButton.interactable = true;
         }
         StartupTrace.mark('home-interactive');
-        AudioService.playMusic(AUDIO_CLIPS.musicMenu);
+        // MainPageRouter calls show() immediately after initialize(). Keep music ownership
+        // there so the first render does not queue two plays against the same audio source.
         RemoteContentPrewarm.startAfterHome(app, () => !this.disposed && !this.busy);
     }
     show(): void {
         // Cached home pages do not run initialize again after returning from battle.
         AudioService.playMusic(AUDIO_CLIPS.musicMenu);
         this.refreshMiddleMerit();
+        RemoteContentPrewarm.startAfterHome(GameApp.instance, () => !this.disposed && !this.busy);
     }
     hide(): void {}
     private refreshMiddleMerit(): void {
@@ -145,6 +148,7 @@ export class HomeController extends UIBase {
         const needsDownload = RemoteContentPrewarm.isPending() ||
             [BUNDLES.battleRuntime, BUNDLES.heroes, BUNDLES.map, BUNDLES.combatShared, BUNDLES.combatHeroes]
                 .some(bundle => !app.res.isBundleLoaded(bundle));
+        let handedOffMatch: ReturnType<typeof MatchOverlayHandoff.hold> | undefined;
         if (needsDownload) waiting?.(true);
         try {
             this.report?.('');
@@ -163,12 +167,18 @@ export class HomeController extends UIBase {
             if (!this.mountOverlay) throw new Error('Home overlay host missing');
             this.mountOverlay(this.matching);
             const view = this.matching.getComponent(MatchView)!; view.initialize(match, avatars as SpriteFrame[]);
+            handedOffMatch = MatchOverlayHandoff.hold(this.matching, scope);
+            // Ownership moved to the persistent handoff entry; the home scene must not
+            // destroy the matching view while the battle scene is being activated.
+            this.matching = undefined;
+            this.matchResources = undefined;
             void scope.load(BUNDLES.battleRuntime, MATCH_SPINE_PATH, sp.SkeletonData).then(data => {
                 if (isValid(view, true)) view.animate(data);
             }).catch(error => { if (isValid(view, true)) view.fail(error); });
             await SceneFlow.instance.enter('battle', state => { if (isValid(view, true)) view.progress(state.progress); });
         } catch (error) {
             GameApp.instance.abandonBattle();
+            handedOffMatch?.release();
             this.disposeMatching();
             if (!isValid(this, true)) return;
             this.busy = false;

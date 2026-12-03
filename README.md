@@ -38,11 +38,11 @@ assets/bundles/remote/
 
 - 微信主包预算 4 MiB，主包加本地分包预算 20 MiB；`npm run audit:wx` 和 `npm run audit:tt` 会在超出预算、远程包误入本地目录、启动预载异常时失败。
 - 启动只预载 `resources`、`main`、`ui_bundle`。新玩家在 LoadingView 阶段按需加载 `battle_runtime` 及其中的教学地图；老玩家不会加载新手引导资源。
-- 老玩家的 Loading 会挂到持久 `GlobalUI`，预加载主场景、MainShell、HomeView 和 ModalLayer，并等待 `HomeView` 首屏初始化完成后再隐藏，避免露出只有背景和底部导航的中间状态。
-- 老玩家进入匹配时才加载 `battle_runtime`；战斗场景与战斗 UI 从同一 Bundle 获取。
+- 老玩家的 Loading 会挂到持久 `GlobalUI`，预加载主场景、MainShell、HomeView 和 ModalLayer，并等待 `HomeView` 首屏初始化完成后再隐藏，避免露出只有背景和底部导航的中间状态。匹配遮罩也挂到 `GlobalUI`，在大厅切到战斗场景后用新场景首帧衔接，避免场景清屏色露出。
+- 老玩家回到大厅后，在空闲阶段预取 `battle_runtime`；战斗场景与战斗 UI 仍从同一 Bundle 获取。远程资源按“Bundle 配置 → 战斗资源 → 英雄 UI → 地图”分阶段预热，战斗入口会中断推测性下载并在返回大厅后继续。
 - 战斗展示资源全部随 `battle_runtime` 本地分包加载；进入战斗时一次性准备好暂停、回合结算和最终结算，不再依赖远程战斗展示包。
 - 调参和英雄攻击 GM Prefab 存放在不入 Bundle 的 `assets/prefabs/debug`，正式包不会携带这些调试资源。
-- 教学结束后只预取英雄/地图 Bundle 配置，以及公共战斗和当前阵容所需的英雄战斗资源；不再预热设置、赛季和全部地图。
+- 教学结束后在空闲阶段低优先级预取战斗入口所需资源：`battle_runtime`、英雄战斗头像/卡框、全部英雄战斗 Spine，以及远程地图 Prefab。资产按小批次和受控并发进入空闲队列，推测性资源使用 Bundle 缓存而不占用应用级 retain；设置和赛季内容仍按操作加载。
 - 设置页改为远程 Bundle，在大厅中按操作加载并显示加载状态。
 - 首页 `btn_wheelgame` 打开远程 `WheelGameView`。每日转盘组、10 次保底和免费次数由服务端维护；
   抖音免费抽奖必须先完整播放激励视频，真实广告位 ID 配置在 `app.json` 的
@@ -87,6 +87,8 @@ Gravity Engine 只随抖音小游戏构建加载。客户端从 `/auth/login` �
 取得服务端 `code2session` 验证后的真实抖音 `openid`，将其作为 Gravity `clientId` 初始化；
 首次业务注册由 `created=true` 触发 `registerEvent()`。Gravity access token 配置在
 `assets/resources/config/app.json`，AppSecret、`session_key` 与媒体 access token 不得进入客户端。
+激励视频关闭后上报标准广告观看事件 `$AdShow`（`$ad_type=reward`），广告收入与 eCPM
+仍由引力后台按抖音 access token 自动拉取。
 
 ## 远程资源版本目录
 

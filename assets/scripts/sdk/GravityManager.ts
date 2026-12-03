@@ -133,6 +133,14 @@ export class GravityManager {
         this.flushPending();
     }
 
+    reportRewardedAd(adUnitId: string): void {
+        this.track('$AdShow', {
+            $ad_type: 'reward',
+            $ad_unit_id: adUnitId,
+            $adn_type: 'douyin',
+        });
+    }
+
     private async initialize(name: string): Promise<void> {
         const sdk = this.sdk;
         if (!sdk) return;
@@ -163,6 +171,7 @@ export class GravityManager {
                 this.sdk.registerEvent();
                 this.registered = true;
                 this.registrationPending = false;
+                console.info('[Gravity] 业务注册事件已上报');
             }
             while (this.pendingEvents.length) {
                 const event = this.pendingEvents[0];

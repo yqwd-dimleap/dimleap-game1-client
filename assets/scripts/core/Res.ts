@@ -32,6 +32,7 @@ export class Res {
     private assets = new Map<Constructor<Asset>, Map<string, SharedAssetLoad>>();
     private queue = new LoadQueue(6);
     private versions: RemoteVersionManager;
+    private readonly loggedCachedBundles = new Set<string>();
     readonly application: ResourceScope;
     constructor(private config: AppConfig, private platform: Platform, storage: RemoteVersionStorage) {
         this.versions = new RemoteVersionManager(
@@ -69,9 +70,18 @@ export class Res {
     async bundle(name: string): Promise<AssetManager.Bundle> {
         await this.versions.initialize();
         const cached = assetManager.getBundle(name);
-        if (cached) return Promise.resolve(cached);
+        if (cached) {
+            if (!this.loggedCachedBundles.has(name)) {
+                this.loggedCachedBundles.add(name);
+                console.info(`[Res] bundle cache-hit: ${name}`);
+            }
+            return Promise.resolve(cached);
+        }
         const inflight = this.pending.get(name);
-        if (inflight) return inflight;
+        if (inflight) {
+            console.info(`[Res] bundle join-inflight: ${name}`);
+            return inflight;
+        }
         const definition = this.config.bundles[name];
         if (!definition) return Promise.reject(new Error(`未声明资源包：${name}`));
         const remote = definition.delivery === 'remote';
@@ -84,32 +94,47 @@ export class Res {
         // bundles; pinning them in app.json drifts after every rebuild and 404s the config fetch.
         const options: { version?: string } = {};
         const label = remote && !localPreview ? 'remote' : 'local';
+        const requestStarted = Date.now();
+        console.info(`[Res] bundle request begin: ${name} | delivery=${label}`);
         const task = this.ensureDependencies(definition.dependencies).then(async () => {
             if (remote && !localPreview) {
                 const versions = this.versions.recoveryVersionsForBundle(name);
                 const failures: string[] = [];
-                for (const version of versions) {
+                for (let attempt = 0; attempt < versions.length; attempt++) {
+                    const version = versions[attempt];
                     const source = remoteBundleUrl(base, name, version);
-                    console.info(`[Res] remote ${name} -> version=${version} | ${source}`);
+                    const downloadStarted = Date.now();
+                    console.info(`[Res] remote download start: ${name} | version=${version} | ` +
+                        `attempt=${attempt + 1}/${versions.length} | source=${source}`);
                     try {
                         const bundle = await this.loadBundleSource(source, options);
                         await this.ensureDependencies(bundle.deps || []);
                         this.versions.markLoaded(name, version);
+                        console.info(`[Res] remote download complete: ${name} | version=${version} | ` +
+                            `attempt=${attempt + 1}/${versions.length} | ` +
+                            `elapsedMs=${Date.now() - downloadStarted} | totalMs=${Date.now() - requestStarted}`);
                         if (DEBUG) console.info(`[Res] bundle ${name} (${label}) ready from ${source}`);
                         return bundle;
                     } catch (error) {
                         const message = error instanceof Error ? error.message : String(error);
                         failures.push(`${version}: ${message}`);
-                        console.warn(`[Res] bundle ${name} (${label}) failed at ${source}: ${message}`);
+                        console.warn(`[Res] remote download failed: ${name} | version=${version} | ` +
+                            `attempt=${attempt + 1}/${versions.length} | ` +
+                            `elapsedMs=${Date.now() - downloadStarted} | error=${message} | source=${source}`);
                     }
                 }
+                console.error(`[Res] remote download exhausted: ${name} | versions=${versions.join(',')} | ` +
+                    `elapsedMs=${Date.now() - requestStarted} | failures=${failures.join(' || ')}`);
                 throw new Error(`资源包 ${name} 加载失败：${failures.join(' | ')}`);
             }
+            console.info(`[Res] local bundle load start: ${name}`);
             const bundle = await this.loadBundleSource(name, options);
             // The generated bundle metadata is authoritative. It can contain a dependency
             // that is newer than app.json during a partial rollout, and WeChat resolves
             // redirected assets lazily while the first prefab is parsed.
             await this.ensureDependencies(bundle.deps || []);
+            console.info(`[Res] local bundle load complete: ${name} | ` +
+                `elapsedMs=${Date.now() - requestStarted}`);
             if (DEBUG) console.info(`[Res] bundle ${name} (${label}) ready`);
             return bundle;
         });

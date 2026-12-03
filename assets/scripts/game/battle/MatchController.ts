@@ -2,6 +2,7 @@ import { BattleHUDView } from './presentation/BattleHUDView';
 import { GameTables } from '../../model/config/GameTables';
 import type { AIRow } from '../../model/config/GameTables';
 import { MatchView } from './presentation/MatchView';
+import { MatchOverlayHandoff } from './MatchOverlayHandoff';
 import { VSView } from './presentation/VSView';
 import { BattleSettlementView } from './presentation/BattleSettlementView';
 import { RoundSettlementView } from './presentation/RoundSettlementView';
@@ -23,7 +24,8 @@ import { BUNDLES } from '../../core/Bundles';
 import { createBattleConfig } from '../../model/battle/BattleConfig';
 import {
     _decorator, Component, Node, Label, Graphics, Color, Prefab, EffectAsset,
-    instantiate, isValid, PhysicsSystem2D, Vec2, Vec3, UITransform, BoxCollider2D, Camera, Canvas, game, Game, Collider2D, Contact2DType, IPhysics2DContact, sys, SpriteFrame, sp
+    instantiate, isValid, PhysicsSystem2D, Vec2, Vec3, UITransform, BoxCollider2D, Camera, Canvas, game, Game, Collider2D, Contact2DType, IPhysics2DContact, sys, SpriteFrame, sp,
+    UIOpacity, tween, Tween,
 } from 'cc';
 import { BattleWorldView } from './presentation/BattleWorldView';
 import { arenaEdges, bonusAt, configureArenaFromRails, RailRect, Deployment, DEPLOYABLE_HERO_IDS, HeroId, HEROES, HERO_IDS, Point, RULES, Team, distance } from '../../model/config/PrototypeConfig';
@@ -62,6 +64,7 @@ import { AUDIO_CLIPS } from '../../audio/AudioCatalog';
 import { ToastService } from '../../ui/common/ToastService';
 const { ccclass } = _decorator;
 interface Effect extends AttackEvent { life: number }
+const MATCH_FADE_SECONDS = .18;
 
 @ccclass('MatchController')
 export class MatchController extends Component {
@@ -280,6 +283,7 @@ export class MatchController extends Component {
             this.matching = matchNode.getComponent(MatchView)!;
             if (!this.matching) throw new Error('MatchView requires MatchView component');
             this.matching.initialize(match, this.avatars as SpriteFrame[], () => { void this.returnHome(); });
+            void MatchOverlayHandoff.dismissAfterSceneRender();
             // Defer battle input until both real assets and the transition animation are ready.
             void matchAnimation.then(data => { if (isValid(this.matching, true)) this.matching!.animate(data); }).catch(() => { });
             let handPrefab: Prefab, cardPrefab: Prefab, vsPrefab: Prefab, arrowPrefab: Prefab;
@@ -330,9 +334,8 @@ export class MatchController extends Component {
             this.aimGuide = new AimGuideView(this.world.aim, blueLine, redLine);
             const lineup = tutorialBattle ? STARTER_LINEUP :
                 app.heroes.snapshot().lineup.filter((id): id is HeroId => !!id);
-            const heroIds = Array.from(new Set<HeroId>([...lineup, ...STARTER_LINEUP]));
             const icons: Partial<Record<HeroId, SpriteFrame>> = {};
-            await Promise.all([this.troopAssets.load(resources, heroIds), ...heroIds.map(async id => {
+            await Promise.all([this.troopAssets.load(resources, HERO_IDS), ...lineup.map(async id => {
                 if (HERO_ICON_PATHS[id]) icons[id] = await resources.load(BUNDLES.heroes, HERO_ICON_PATHS[id]!, SpriteFrame, undefined, 'normal');
             })]);
             const frameIndices: readonly HeroCardFrameIndex[] = [1, 2, 3];
@@ -375,15 +378,21 @@ export class MatchController extends Component {
             await new Promise<void>(resolve => this.scheduleOnce(resolve, MATCH_TIMING.lock));
             if (!isValid(this, true) || this.leaving) return;
             const vsNode = instantiate(vsPrefab); this.setUILayer(vsNode); this.node.addChild(vsNode);
+            const vsOpacity = vsNode.getComponent(UIOpacity) ?? vsNode.addComponent(UIOpacity);
+            vsOpacity.opacity = 0;
             this.matchStage = 'vs';
             console.info(`[Battle] VS visible (${Math.round(this.clock() - this.metricsStartedAt)}ms)`);
             const vs = vsNode.getComponent(VSView);
             if (!vs) throw new Error('VSView requires VSView component');
+            await this.fadeUIOpacity(vsOpacity, 255, MATCH_FADE_SECONDS);
+            if (!isValid(this, true) || this.leaving) return;
             matchNode.active = false;
             await vs.play(match, avatars as SpriteFrame[], animation);
             if (!isValid(this, true) || this.leaving) return;
-            vsNode.destroy(); matchNode.destroy(); this.matching = undefined;
             this.matchStage = 'battle'; this.hud.node.active = true; this.world.camera.enabled = true;
+            await this.fadeUIOpacity(vsOpacity, 0, MATCH_FADE_SECONDS);
+            if (!isValid(this, true) || this.leaving) return;
+            vsNode.destroy(); matchNode.destroy(); this.matching = undefined;
             this.loaded = true;
             this.series.setWinsRequired(2);
             this.reset('battle');
@@ -413,6 +422,7 @@ export class MatchController extends Component {
             }
         } catch (error) {
             if (!isValid(this, true) || this.leaving) return;
+            MatchOverlayHandoff.release();
             this.troopAssets.destroy();
             console.error('[Prototype] startup failed', error);
             this.matching?.fail(error);
@@ -427,6 +437,16 @@ export class MatchController extends Component {
     private openBattlePause(): void {
         if (GameApp.instance.isTutorialBattle || !this.loaded || this.leaving || this.session.phase === 'result') return;
         this.battlePause?.show();
+    }
+
+    private fadeUIOpacity(opacity: UIOpacity, value: number, seconds: number): Promise<void> {
+        Tween.stopAllByTarget(opacity);
+        return new Promise(resolve => {
+            tween(opacity)
+                .to(seconds, { opacity: value }, { easing: 'sineInOut' })
+                .call(() => resolve())
+                .start();
+        });
     }
 
     private async loadTutorialGuide(resources: ResourceScope): Promise<void> {
@@ -1024,9 +1044,8 @@ export class MatchController extends Component {
     private refreshHud(): void {
         const deploying = ['overview', 'selecting', 'framing', 'ready', 'settling', 'ai'].includes(this.session.phase);
         this.hud.turn(this.session.turn, deploying);
-        if (this.session.phase === 'selecting' || this.session.phase === 'framing' || this.session.phase === 'ready' ||
-            this.session.phase === 'cannot-turn' ||
-            (this.session.turn === 1 && this.session.phase === 'ai')) {
+        if (this.session.turn === 0 &&
+            (this.session.phase === 'selecting' || this.session.phase === 'framing' || this.session.phase === 'ready')) {
             this.hud.countdown(this.session.turn, this.session.turnRemaining, TURN_DURATION_SECONDS);
         } else {
             this.hud.hideCountdown();
@@ -1117,6 +1136,7 @@ export class MatchController extends Component {
     }
     private onShow(): void { if (this.leaving) return; this.paused = false; this.combatRunner.accumulator = 0; PhysicsSystem2D.instance.enable = !this.gmVisible; this.syncVisualSpeed(); }
     onDestroy(): void {
+        MatchOverlayHandoff.release();
         this.unschedule(this.beginNextRound);
         PhysicsSystem2D.instance.enable = false;
         if (this.previousMaxSubSteps !== undefined) PhysicsSystem2D.instance.maxSubSteps = this.previousMaxSubSteps;

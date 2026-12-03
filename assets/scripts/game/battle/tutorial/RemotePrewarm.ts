@@ -1,24 +1,46 @@
-import { sp } from 'cc';
-import type { AssetManager } from 'cc';
-import { STARTER_LINEUP } from '../../../model/hero/HeroProgress';
+import { Prefab, SpriteFrame, sp } from 'cc';
+import type { Asset, AssetManager, Constructor } from 'cc';
+import { BUNDLES } from '../../../core/Bundles';
+import { HERO_IDS } from '../../../model/config/PrototypeConfig';
+import { HERO_ICON_PATHS } from '../../../model/hero/HeroPortraits';
 import type { GameApp } from '../../GameApp';
-import { battleContentReferences } from '../BattleContent';
+import { BATTLE_MAPS, battleContentReferences } from '../BattleContent';
 
-/** Warm likely next-step bundle configs and the current lineup's combat art without blocking UI. */
+const ASSET_BATCH_SIZE = 4;
+const ASSET_GROUP_CONCURRENCY = 2;
+const BUNDLE_CONFIG_CONCURRENCY = 3;
+
+interface IdleWindow {
+    requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+}
+
+function nextIdle(): Promise<void> {
+    return new Promise(resolve => {
+        const request = (globalThis as IdleWindow).requestIdleCallback;
+        if (request) request(() => resolve(), { timeout: 1_000 });
+        else setTimeout(resolve, 120);
+    });
+}
+
+/** Warm likely next-step battle content in idle slices without blocking lobby UI. */
 export class RemoteContentPrewarm {
     private static pending?: Promise<void>;
     private static readonly ready = new Set<string>();
-    private static requested = false;
+    private static readonly preloaded = new Set<string>();
+    private static started = false;
+    private static completed = false;
     static startAfterHome(app: GameApp, shouldRun: () => boolean): void {
-        if (this.requested) return;
-        this.requested = true;
-        this.run(app, 0, shouldRun);
+        if (this.pending || this.completed) return;
+        // A battle entry intentionally interrupts speculative downloads. Retry from
+        // the remaining cache entries when the cached lobby is shown again.
+        this.run(app, this.started ? 250 : 500, shouldRun);
+        this.started = true;
     }
 
     static start(app: GameApp, delayMs = 500, shouldRun: () => boolean = () => true): void {
-        if (this.requested) return;
-        this.requested = true;
+        if (this.pending || this.completed) return;
         this.run(app, delayMs, shouldRun);
+        this.started = true;
     }
 
     static isPending(): boolean {
@@ -30,22 +52,31 @@ export class RemoteContentPrewarm {
         const task = (async () => {
             if (delayMs > 0) await new Promise<void>(resolve => setTimeout(resolve, delayMs));
             if (!shouldRun()) return;
-            const configBundles = Object.entries(app.config.bundles)
-                .filter(([, definition]) => definition.delivery === 'remote')
-                .map(([name]) => name);
-            console.info('[RemotePrewarm] targeted remote prewarm begin');
-            console.info(`[RemotePrewarm] config prewarm begin (${configBundles.length}): ` +
+            await nextIdle();
+            if (!shouldRun()) return;
+            const configBundles = Array.from(new Set([
+                BUNDLES.battleRuntime,
+                ...Object.entries(app.config.bundles)
+                    .filter(([, definition]) => definition.delivery === 'remote')
+                    .map(([name]) => name),
+            ]));
+            console.info('[RemotePrewarm] idle prewarm begin');
+            console.info(`[RemotePrewarm] bundle config prewarm begin (${configBundles.length}): ` +
                 configBundles.join(', '));
-            await Promise.all(configBundles.map(async name => {
+            await this.runLimited(configBundles.map(name => async () => {
                 if (this.ready.has(name)) return;
+                const started = Date.now();
                 try {
+                    console.info(`[RemotePrewarm] bundle config start: ${name}`);
                     await app.res.bundle(name);
                     this.ready.add(name);
-                    console.info(`[RemotePrewarm] remote bundle config ready: ${name}`);
+                    console.info(`[RemotePrewarm] bundle config ready: ${name} | ` +
+                        `elapsedMs=${Date.now() - started}`);
                 } catch (error) {
-                    console.warn(`[RemotePrewarm] remote bundle config prewarm failed: ${name}`, error);
+                    console.warn(`[RemotePrewarm] bundle config failed: ${name} | ` +
+                        `elapsedMs=${Date.now() - started}`, error);
                 }
-            }));
+            }), BUNDLE_CONFIG_CONCURRENCY, shouldRun);
             const readyConfigs = configBundles.filter(name => this.ready.has(name));
             const missingConfigs = configBundles.filter(name => !this.ready.has(name));
             console.info(`[RemotePrewarm] config prewarm complete ` +
@@ -54,44 +85,139 @@ export class RemoteContentPrewarm {
                 console.warn(`[RemotePrewarm] config prewarm unavailable: ${missingConfigs.join(', ')}`);
             }
             if (!shouldRun()) return;
-            const lineup = app.heroes.snapshot().lineup.filter((id): id is NonNullable<typeof id> => !!id);
-            const heroIds = Array.from(new Set([...lineup, ...STARTER_LINEUP]));
-            const references = battleContentReferences(heroIds);
+            const references = battleContentReferences(HERO_IDS);
             const byBundle = new Map<string, string[]>();
             for (const reference of references) {
                 const paths = byBundle.get(reference.bundle) || [];
                 paths.push(reference.path);
                 byBundle.set(reference.bundle, paths);
             }
-            await Promise.all(Array.from(byBundle).map(async ([name, paths]) => {
-                if (!shouldRun()) return;
-                try {
-                    const started = Date.now();
-                    const bundle = await app.res.bundle(name);
-                    await this.preloadPaths(bundle, paths);
-                    this.ready.add(name);
+            await this.runLimited(Array.from(byBundle).map(([name, paths]) => async () => {
+                const started = Date.now();
+                const loaded = await this.preloadBatches(app, name, paths, sp.SkeletonData, shouldRun, ASSET_BATCH_SIZE);
+                if (loaded > 0)
                     console.info(`[RemotePrewarm] targeted combat content ready: ${name} ` +
-                        `(${paths.length} assets, ${Date.now() - started}ms)`);
-                } catch (error) {
-                    console.warn(`[RemotePrewarm] targeted combat prewarm failed: ${name}`, error);
-                }
-            }));
-            console.info('[RemotePrewarm] targeted remote prewarm complete');
+                        `(${loaded} assets, ${Date.now() - started}ms)`);
+            }), ASSET_GROUP_CONCURRENCY, shouldRun);
+            if (!shouldRun()) return;
+            await this.prewarmHeroBattleUI(app, shouldRun);
+            if (!shouldRun()) return;
+            await this.prewarmBattleMaps(app, shouldRun);
+            if (!shouldRun()) return;
+            this.completed = true;
+            console.info('[RemotePrewarm] idle prewarm complete');
         })();
         this.pending = task;
         const clear = (): void => { if (this.pending === task) this.pending = undefined; };
         void task.then(clear, clear);
     }
 
-    private static preloadPaths(bundle: AssetManager.Bundle, paths: readonly string[]): Promise<void> {
+    private static preload<T extends Asset>(
+        bundle: AssetManager.Bundle,
+        paths: readonly string[],
+        type: Constructor<T>,
+        label: string,
+    ): Promise<void> {
         return new Promise((resolve, reject) => {
-            bundle.preload([...paths], sp.SkeletonData, error => error ? reject(error) : resolve());
+            let lastLogged = 0;
+            bundle.preload([...paths], type, (finished, total) => {
+                if (finished < total && finished - lastLogged < 4) return;
+                lastLogged = finished;
+                console.info(`[RemotePrewarm] asset download progress: ${label} | ${finished}/${total}`);
+            }, error => error ? reject(error) : resolve());
         });
+    }
+
+    private static async prewarmHeroBattleUI(app: GameApp, shouldRun: () => boolean): Promise<void> {
+        const paths = Array.from(new Set(HERO_IDS
+            .map(id => HERO_ICON_PATHS[id])
+            .filter((path): path is string => !!path)));
+        // Tier 1 is local in ui_bundle; only tiers 2/3 need a remote cache entry here.
+        paths.push('textures/view/card_2/spriteFrame', 'textures/view/card_3/spriteFrame');
+        const started = Date.now();
+        const loaded = await this.preloadBatches(
+            app, BUNDLES.heroes, paths, SpriteFrame, shouldRun, ASSET_BATCH_SIZE,
+        );
+        if (loaded > 0)
+            console.info(`[RemotePrewarm] hero battle UI ready (${loaded} assets, ${Date.now() - started}ms)`);
+    }
+
+    private static async prewarmBattleMaps(app: GameApp, shouldRun: () => boolean): Promise<void> {
+        const maps = BATTLE_MAPS.filter(map => map.bundle === BUNDLES.map);
+        const started = Date.now();
+        const loaded = await this.preloadBatches(
+            app, BUNDLES.map, maps.map(map => map.path), Prefab, shouldRun, 1,
+        );
+        if (loaded > 0)
+            console.info(`[RemotePrewarm] battle maps ready (${loaded} maps, ${Date.now() - started}ms)`);
+    }
+
+    private static async preloadBatches<T extends Asset>(
+        app: GameApp,
+        name: string,
+        paths: readonly string[],
+        type: Constructor<T>,
+        shouldRun: () => boolean,
+        batchSize: number,
+    ): Promise<number> {
+        const pending = paths.filter(path => !this.preloaded.has(`${name}:${path}`));
+        if (pending.length === 0) return 0;
+        let loaded = 0;
+        try {
+            const bundle = await app.res.bundle(name);
+            for (let offset = 0; offset < pending.length; offset += batchSize) {
+                if (!shouldRun()) return loaded;
+                const batch = pending.slice(offset, offset + batchSize);
+                const batchStarted = Date.now();
+                console.info(`[RemotePrewarm] asset download start: ${name} | ` +
+                    `assets=${batch.length} | progress=${offset}/${pending.length} | paths=${batch.join(',')}`);
+                try {
+                    // Speculative content stays in the bundle cache and is not retained by
+                    // the application scope, so unused settings/maps can still be reclaimed.
+                    await this.preload(bundle, batch, type, name);
+                    for (const path of batch) this.preloaded.add(`${name}:${path}`);
+                    loaded += batch.length;
+                    console.info(`[RemotePrewarm] asset download complete: ${name} | ` +
+                        `assets=${batch.length} | progress=${loaded}/${pending.length} | ` +
+                        `elapsedMs=${Date.now() - batchStarted}`);
+                } catch (error) {
+                    console.warn(`[RemotePrewarm] asset download failed: ${name} | first=${batch[0]} | ` +
+                        `elapsedMs=${Date.now() - batchStarted}`, error);
+                }
+                await nextIdle();
+            }
+            this.ready.add(name);
+        } catch (error) {
+            console.warn(`[RemotePrewarm] bundle prewarm failed: ${name}`, error);
+        }
+        return loaded;
+    }
+
+    private static async runLimited(
+        tasks: readonly (() => Promise<void>)[],
+        concurrency: number,
+        shouldRun: () => boolean,
+    ): Promise<void> {
+        let next = 0;
+        const worker = async (): Promise<void> => {
+            while (shouldRun()) {
+                const index = next++;
+                if (index >= tasks.length) return;
+                await tasks[index]();
+                await nextIdle();
+            }
+        };
+        await Promise.all(Array.from(
+            { length: Math.min(concurrency, tasks.length) },
+            () => worker(),
+        ));
     }
 
     static resetForTesting(): void {
         this.ready.clear();
+        this.preloaded.clear();
         this.pending = undefined;
-        this.requested = false;
+        this.started = false;
+        this.completed = false;
     }
 }

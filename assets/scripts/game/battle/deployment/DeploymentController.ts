@@ -110,28 +110,16 @@ export class DeploymentController {
         return this.handleTurnTimeout();
     }
     private isTimedTurnPhase(): boolean {
-        if (this.state.turn === 0)
-            return this.state.phase === 'selecting' || this.state.phase === 'framing' || this.state.phase === 'ready';
-        return this.state.phase === 'framing' || this.state.phase === 'ai';
+        return this.state.turn === 0 &&
+            (this.state.phase === 'selecting' || this.state.phase === 'framing' || this.state.phase === 'ready');
     }
     private handleTurnTimeout(): boolean {
-        if (this.state.turn === 0) {
-            this.ports.cancelInput(); this.ports.clearAim();
-            if (this.ports.onPlayerTimeout()) return true;
-            this.discardPending();
-            this.state.turn = 1;
-            this.prepareTurn();
-            return true;
-        }
-        // Red is always an AI turn. At the deadline, execute its prepared action
-        // instead of leaving the series idle waiting for a human response.
-        if (this.state.lastBotPlan && this.state.pending) {
-            this.ports.clearAim(false);
-            this.fire(this.state.lastBotPlan);
-            return true;
-        }
+        // Only Blue has a turn timeout. Red is AI-driven and never enters this path.
+        if (this.state.turn !== 0) return false;
+        this.ports.cancelInput(); this.ports.clearAim();
+        if (this.ports.onPlayerTimeout()) return true;
         this.discardPending();
-        this.state.turn = 0;
+        this.state.turn = 1;
         this.prepareTurn();
         return true;
     }
@@ -160,9 +148,8 @@ export class DeploymentController {
                 this.cannotTurn();
                 return;
             }
-            // The AI hand is a uniform random sample from the difficulty-controlled
-            // affordable hero pool; the player hand alone uses high-tier preference.
-            const hand = drawBattleHand(available);
+            // Red plays one uniformly random hero from the configured affordable pool.
+            const hand = [available[Math.floor(Math.random() * available.length)]];
             this.state.enemyHand = hand;
             const plan = this.ports.botPlan(hand, this.state.budget.used[this.state.turn]);
             this.state.selected = plan.hero;

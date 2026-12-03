@@ -33,11 +33,9 @@ backup/
 outputs/
 tests/
 tools/
+excel/
 
 extensions/*
 funplay-cocos-mcp.config.json
 
 .DS_Store
-
-# Local export archive
-excel.zip

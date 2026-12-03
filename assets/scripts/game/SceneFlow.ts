@@ -4,7 +4,7 @@ import { assetManager, director, Prefab, SceneAsset, sp } from 'cc';
 import { GameApp } from './GameApp';
 import { battleContentReferences, battleMapById } from './battle/BattleContent';
 export type Route = 'home' | 'battle';
-import { STARTER_LINEUP } from '../model/hero/HeroProgress';
+import { HERO_IDS } from '../model/config/PrototypeConfig';
 import type { LoadingState } from '../core/LoadingState';
 import { DEBUG } from 'cc/env';
 export type { LoadingState } from '../core/LoadingState';
@@ -170,9 +170,7 @@ export class SceneFlow {
                 let loaded = 0;
                 if (!app.battleStart) throw new Error('缺少服务端对局信息，请重新开始战斗');
                 const selectedMap = battleMapById(app.isTutorialBattle ? 'map_1_1' : app.battleStart.map.mapId);
-                const lineup = app.isTutorialBattle ? STARTER_LINEUP :
-                    app.heroes.snapshot().lineup.filter((id): id is NonNullable<typeof id> => !!id);
-                const references = app.isTutorialBattle ? [] : battleContentReferences([...lineup, ...STARTER_LINEUP]);
+                const references = battleContentReferences(HERO_IDS);
                 await Promise.all([
                     ...references.map(reference => incoming!.load(reference.bundle, reference.path, sp.SkeletonData, undefined, 'critical').then(() => {
                         loaded++; progress(0.18 + 0.1 * loaded / references.length, '加载首战资源');

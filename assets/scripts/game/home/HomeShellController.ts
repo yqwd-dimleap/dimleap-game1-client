@@ -1,7 +1,7 @@
 import { SceneFlow } from '../SceneFlow';
 import { ResourceScope } from '../../core/ResourceScope';
 import { BUNDLES } from '../../core/Bundles';
-import { _decorator, Component, game, instantiate, isValid, Label, Node, Prefab } from 'cc';
+import { _decorator, Component, director, game, instantiate, isValid, Label, Node, Prefab } from 'cc';
 import { GameApp } from '../GameApp';
 import { HomeController } from './HomeController';
 import { MainPageRouter } from '../main/MainPageRouter';
@@ -46,9 +46,14 @@ export class HomeShellController extends Component {
                     if (!controller) throw new Error('HomeView requires HomeController');
                     controller.navigate = page => this.select(page);
                     controller.mountOverlay = node => {
-                        const layer = this.node.layer;
+                        // GlobalUI survives scene changes and already owns a full-screen canvas/camera.
+                        // Keeping the matching view there avoids the blank frame between main and battle.
+                        const host = director.getScene()?.getChildByName('GlobalUI') ?? this.node;
+                        const layer = host.layer;
                         const setLayer = (child: Node): void => { child.layer = layer; child.children.forEach(setLayer); };
-                        setLayer(node); this.node.addChild(node);
+                        setLayer(node);
+                        host.addChild(node);
+                        node.setSiblingIndex(host.children.length - 1);
                     };
                     controller.navigationBusy = busy => this.shell?.navigationBusy(busy);
                     controller.waiting = visible => this.shell?.setWaiting(visible);

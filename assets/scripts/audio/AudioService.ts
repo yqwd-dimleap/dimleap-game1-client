@@ -83,6 +83,7 @@ export class AudioService {
     private recentCues: Array<{ cue: string; clip: string; at: number }> = [];
     private requestedMusic?: MusicName;
     private musicRequest = 0;
+    private musicPauseDepth = 0;
     private preloadStarted = false;
 
     static configure(res: Res, settings: Readonly<AudioSettings>): void {
@@ -124,6 +125,14 @@ export class AudioService {
 
     static stopMusic(): void {
         AudioService.singleton.stopMusic();
+    }
+
+    static pauseMusic(): void {
+        AudioService.singleton.pauseMusic();
+    }
+
+    static resumeMusic(): void {
+        AudioService.singleton.resumeMusic();
     }
 
     private configure(res: Res, settings: Readonly<AudioSettings>): void {
@@ -208,6 +217,22 @@ export class AudioService {
         this.syncDebugState();
     }
 
+    private pauseMusic(): void {
+        this.musicPauseDepth++;
+        if (this.musicPauseDepth > 1) return;
+        // Invalidate an in-flight music start so it cannot begin while the ad is open.
+        this.musicRequest++;
+        this.music?.pause();
+        this.syncDebugState();
+    }
+
+    private resumeMusic(): void {
+        if (this.musicPauseDepth === 0) return;
+        this.musicPauseDepth--;
+        if (this.musicPauseDepth === 0 && this.requestedMusic) this.playMusic(this.requestedMusic);
+        this.syncDebugState();
+    }
+
     private playClip(name: AudioClipName, volume: number): void {
         if (!this.canPlayEffects()) return;
         void this.loadClip(name).then(clip => {
@@ -237,7 +262,7 @@ export class AudioService {
             try {
                 // Lobby audio is local and must be ready before the remote combat audio.
                 await this.res!.bundle(BUNDLES.ui);
-                await Promise.all([...UI_AUDIO_CLIPS].map(name => this.loadClip(name)));
+                await Promise.all(Array.from(UI_AUDIO_CLIPS).map(name => this.loadClip(name)));
                 await this.res!.bundle(BUNDLES.audio);
                 const names = Array.from(new Set(ESSENTIAL_CLIPS));
                 await Promise.all(names.map(name => this.loadClip(name).catch(error => {
@@ -251,7 +276,7 @@ export class AudioService {
     }
 
     private canPlayMusic(): boolean {
-        return this.musicEnabled && !!this.res;
+        return this.musicEnabled && this.musicPauseDepth === 0 && !!this.res;
     }
 
     private canPlayEffects(): boolean {
