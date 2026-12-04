@@ -7,7 +7,8 @@ import { ProjectileKind, rangedAttack, upwardAttack } from '../../../model/battl
 import { TOKEN_BASE_CLIPS, TOKEN_BASE_PATH } from './TokenBaseConfig';
 import { SpineBatchRenderer } from './SpineBatchRenderer';
 import {
-    BATTLE_TROOP_PATHS, HERO_MELEE_EFFECTS, HERO_RANGED_ART, combatBundleForAssetPath, setupCenter,
+    BATTLE_TROOP_PATHS, HERO_MELEE_EFFECTS, HERO_RANGED_ART, HERO_SHARED_PROJECTILE_SCALE,
+    combatBundleForAssetPath, setupCenter,
 } from '../BattleContent';
 import { BATTLE_FEEDBACK, ENEMY_OUTLINE_SCALE_LIMIT, feedbackValue } from './BattleFeedbackSettings';
 
@@ -134,7 +135,7 @@ export class TroopAssets {
     attackEffect(id: HeroId): sp.SkeletonData | undefined { return HERO_MELEE_EFFECTS[id] ? this.heroEffects.get(id) : undefined; }
     projectileArt(hero: HeroId, kind: ProjectileKind, impact = false): {
         data: sp.SkeletonData; clip: string; native: boolean; axis: number; center?: { x: number; y: number };
-        scale?: number; impactScale?: number; flightDuration?: number; impactPlaybackRate?: number;
+        scale?: number; scaleMultiplier?: number; impactScale?: number; flightDuration?: number; impactPlaybackRate?: number;
     } | undefined {
         const art = HERO_RANGED_ART[hero];
         if (art) {
@@ -148,7 +149,10 @@ export class TroopAssets {
                 ...(!impact && center ? { center } : {}) };
         }
         if (impact && kind === 'arrow') return undefined;
-        return { data: this.projectile(kind), clip: impact ? 'hit' : 'attack', native: false, axis: kind === 'bolt' ? 0 : 90 };
+        return {
+            data: this.projectile(kind), clip: impact ? 'hit' : 'attack', native: false, axis: kind === 'bolt' ? 0 : 90,
+            scaleMultiplier: HERO_SHARED_PROJECTILE_SCALE[hero],
+        };
     }
     enemyMaterial(id: HeroId): Material { return this.enemyMaterials.get(id)!; }
     projectile(kind: ProjectileKind): sp.SkeletonData { return this.projectiles.get(kind)!; }

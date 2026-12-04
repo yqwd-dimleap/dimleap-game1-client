@@ -26,7 +26,6 @@ export const HERO_RANGED_ART: Partial<Record<HeroId, {
     flightDuration?: number; impactPlaybackRate?: number;
 }>> = {
     // Animated projectile centers in exported Spine coordinates; hit clips keep their own origin.
-    huangzhong: { path: 'heroes/animations/huangzhong/Y_huangzhong_tx', flight: true, axis: 90, impact: 'hit' },
     sunquan: { path: 'heroes/animations/sunquan/Y_sunquan_tx', flight: true, axis: 90, impact: 'hit', flightCenter: { x: .1, y: -79.56 } },
     // These exports are lightning/wind at the destination, not travelling arrows.
     simayi: { path: 'heroes/animations/simayi/Y_simayi_tx', flight: false, axis: 0, impact: 'attack' },
@@ -35,6 +34,10 @@ export const HERO_RANGED_ART: Partial<Record<HeroId, {
     gongnuche: { path: 'heroes/animations/gongnuche/B_gongnuche_tx', flight: true, axis: 0, impact: 'hit', scale: .3, impactScale: .5 },
     // B_gong_tx and B_huopaoche_tx both author their flight attack clip at 0.2667s.
     huopaoche: { path: 'heroes/animations/huopaoche/B_huopaoche_tx', flight: true, axis: 90, impact: 'hit', flightDuration: .2667 },
+};
+/** Visual-only multipliers for shared projectile art; gameplay size and speed stay unchanged. */
+export const HERO_SHARED_PROJECTILE_SCALE: Partial<Record<HeroId, number>> = {
+    huangzhong: 1.5,
 };
 /** Use the imported Spine setup bounds when an asset has no authored flight-center override. */
 export function setupCenter(header?: { x: number; y: number; width: number; height: number }): { x: number; y: number } | undefined {

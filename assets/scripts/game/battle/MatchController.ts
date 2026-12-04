@@ -174,7 +174,6 @@ export class MatchController extends Component {
     private tutorialStage: 'none' | 'welcome' | 'select' | 'shoot-prompt' | 'shoot' | 'done' = 'none';
     private readonly beginNextRound = (): void => {
         if (!this.loaded || this.leaving || this.seriesFinalized || this.session.phase !== 'result') return;
-        this.hand!.node.active = true;
         this.reset('battle', true);
     };
 
@@ -353,6 +352,8 @@ export class MatchController extends Component {
             this.hand = handRoot.getComponent(BattleHandPanel) ?? undefined;
             if (!this.hand) throw new Error('BattleHand requires BattleHandPanel');
             this.hand.initialize(hero => this.selectHero(hero), cardPrefab, icons, cardFrames);
+            // refreshHud owns visibility; keep the authored panel hidden during VS and round intros.
+            handRoot.active = false;
             // Presentation overlays are created before the hand for parallel loading, then
             // moved above it so their full-screen blockers render over every battle control.
             for (const overlay of [pauseRoot, roundRoot, settlementRoot]) overlay.setSiblingIndex(this.hud.node.children.length - 1);
@@ -1043,6 +1044,7 @@ export class MatchController extends Component {
 
     private refreshHud(): void {
         const deploying = ['overview', 'selecting', 'framing', 'ready', 'settling', 'ai'].includes(this.session.phase);
+        const selecting = this.session.turn === 0 && this.session.phase === 'selecting';
         this.hud.turn(this.session.turn, deploying);
         if (this.session.turn === 0 &&
             (this.session.phase === 'selecting' || this.session.phase === 'framing' || this.session.phase === 'ready')) {
@@ -1051,7 +1053,7 @@ export class MatchController extends Component {
             this.hud.hideCountdown();
         }
         this.hand?.refresh(this.session.hand, this.levels, this.session.budget.remaining[0], this.session.budget.maximum[0],
-            this.session.turn === 0 && this.session.phase === 'selecting', deploying);
+            selecting, selecting);
     }
     private handlePlayerTimeout(): boolean {
         this.session.playerTimeouts++;

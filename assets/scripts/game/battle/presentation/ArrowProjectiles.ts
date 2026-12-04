@@ -27,7 +27,8 @@ export class ArrowProjectiles {
         if (skeleton.skeletonData !== data) skeleton.skeletonData = data;
         const header = (data.skeletonJson as any).skeleton;
         const defaultScale = art.native ? BATTLE_FEEDBACK.troopScale : impact ? .6 : (kind === 'arrow' ? 14 : kind === 'bolt' ? 18 : 22) / header.height;
-        const scale = impact ? (art.impactScale ?? art.scale ?? defaultScale) : (art.scale ?? defaultScale);
+        const scale = (impact ? (art.impactScale ?? art.scale ?? defaultScale) : (art.scale ?? defaultScale))
+            * (art.scaleMultiplier ?? 1);
         visual.setScale(scale, scale, 1);
         const cx = header.x + header.width / 2, cy = header.y + header.height / 2;
         visual.setPosition(impact ? 0 : art.native ? (art.center ? -art.center.x * scale : 0) : (kind === 'arrow' ? cy : -cx) * scale,
