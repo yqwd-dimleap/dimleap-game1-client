@@ -141,6 +141,20 @@ export class GravityManager {
         });
     }
 
+    reportWheelSpin(mode: 'free' | 'paid'): void {
+        this.track('WheelSpin', {
+            ad_draw_count: mode === 'free' ? 1 : 0,
+            coin_draw_count: mode === 'paid' ? 1 : 0,
+        });
+    }
+
+    reportBattleGain(victory: boolean, gain: 'normal' | 'double'): void {
+        this.track(victory ? 'BattleVictory' : 'Battlelose', {
+            normal_gain_count: gain === 'normal' ? 1 : 0,
+            double_gain_count: gain === 'double' ? 1 : 0,
+        });
+    }
+
     private async initialize(name: string): Promise<void> {
         const sdk = this.sdk;
         if (!sdk) return;

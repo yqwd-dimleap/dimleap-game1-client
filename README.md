@@ -89,6 +89,9 @@ Gravity Engine 只随抖音小游戏构建加载。客户端从 `/auth/login` �
 `assets/resources/config/app.json`，AppSecret、`session_key` 与媒体 access token 不得进入客户端。
 激励视频关闭后上报标准广告观看事件 `$AdShow`（`$ad_type=reward`），广告收入与 eCPM
 仍由引力后台按抖音 access token 自动拉取。
+转盘成功抽取上报 `WheelSpin`（`ad_draw_count` / `coin_draw_count`）；战斗结算的
+普通领取和双倍领取分别上报 `BattleVictory`（胜利）或 `Battlelose`（失败），属性为
+`normal_gain_count` / `double_gain_count`。每次成功操作将对应计数记为 1。
 
 ## 远程资源版本目录
 

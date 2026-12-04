@@ -263,6 +263,7 @@ export class GameApp {
                     unlocked: result.hero.unlocked,
                 };
             }
+            GravityManager.instance.reportWheelSpin(mode);
         } catch (error) {
             this.heroes.applyCloud(before);
             throw error;

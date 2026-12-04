@@ -41,6 +41,7 @@ import { SlingshotView } from './presentation/SlingshotView';
 import { GameApp, type FinishMatchResult } from '../GameApp';
 import { SceneFlow } from '../SceneFlow';
 import { canUseRewardedAd } from '../../sdk/Platform';
+import { GravityManager } from '../../sdk/GravityManager';
 import { loadPlayerAvatars } from '../../ui/common/PlayerUIAssets';
 import { HeroCardFrameIndex, loadHeroCardFrame } from '../../ui/heroes/HeroCardFrame';
 import { StartupTrace } from '../../core/StartupTrace';
@@ -957,15 +958,22 @@ export class MatchController extends Component {
             const settlement = this.settlement;
             if (!isValid(this, true) || this.leaving) return;
             if (settlement) {
+                const reportGain = (gain: 'normal' | 'double'): void => {
+                    GravityManager.instance.reportBattleGain(winner === 0, gain);
+                };
                 const doubleActions = battleTicket && canUseRewardedAd(app.platform.kind) ? {
                     showAd: () => app.showRewardedAd(),
                     claim: async () => {
                         const doubled = await app.doubleBattleReward(battleTicket);
+                        if (doubled.ok) reportGain('double');
                         return { reward: doubled, detail: formatDetail(doubled) };
                     },
                 } : undefined;
                 settlement.show(winner, detail, app.profile, resources,
-                    () => { void this.returnHome(); }, reward, doubleActions);
+                    () => {
+                        reportGain('normal');
+                        void this.returnHome();
+                    }, reward, doubleActions);
                 settlementReady = true;
             }
         } catch (error) {
