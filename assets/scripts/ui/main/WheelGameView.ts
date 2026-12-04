@@ -14,6 +14,7 @@ const SPIN_DECELERATE_SECONDS = 2.7;
 const SPIN_ACCELERATE_DISTANCE = .1154;
 const SPIN_CRUISE_DISTANCE = .5385;
 const PAID_COST = 200;
+const PITY_LIMIT = 5;
 
 export interface WheelGameViewActions {
     load(): Promise<CloudWheelState>;
@@ -53,6 +54,7 @@ export class WheelGameView extends UIBase {
     private actions?: WheelGameViewActions;
     private state?: CloudWheelState;
     private wheel?: Node;
+    private itemNodes: Node[] = [];
     private closeButton?: Button;
     private lotteryButton?: Button;
     private freeButton?: Button;
@@ -69,12 +71,15 @@ export class WheelGameView extends UIBase {
         this.actions = actions;
         this.supportsAd = actions.supportsAd;
         this.wheel = this.ui.path('wheel_node/wheel_bg');
+        this.itemNodes = Array.from({ length: 8 }, (_, index) =>
+            this.ui.path(`wheel_node/wheel_bg/item_node_${index + 1}`));
+        this.hideItems();
         this.closeButton = this.ui.at('wheel_node/btn_close', Button);
         this.lotteryButton = this.ui.at('wheel_node/btn_lottery', Button);
         this.freeButton = this.ui.at('wheel_node/btn_free', Button);
         this.freeButton.node.active = this.supportsAd;
         this.leftTimes = this.ui.at('wheel_node/wheel_point/left_times', Label);
-        this.leftTimes.string = '10';
+        this.leftTimes.string = String(PITY_LIMIT);
         this.click('wheel_node/btn_close', () => { if (!this.busy) close(); });
         this.click('wheel_node/btn_lottery', () => { void this.draw('paid'); });
         this.click('wheel_node/btn_free', () => { void this.draw('free'); });
@@ -100,24 +105,31 @@ export class WheelGameView extends UIBase {
 
     private async render(state: CloudWheelState, revision = this.revision): Promise<void> {
         if (!Number.isSafeInteger(state.groupId) || state.groupId <= 0) throw new Error('转盘组数据无效');
-        if (!Number.isSafeInteger(state.leftTimes) || state.leftTimes < 1 || state.leftTimes > 10)
+        if (!Number.isSafeInteger(state.leftTimes) || state.leftTimes < 1 || state.leftTimes > PITY_LIMIT)
             throw new Error('转盘保底次数无效');
         const group = GameTables.current.wheelGroup(state.groupId);
         this.state = state;
         this.leftTimes!.string = String(state.leftTimes);
-        await Promise.all(group.slots.map(async item => {
-            const root = this.ui.path(`wheel_node/wheel_bg/item_node_${item.slot}`);
+        this.hideItems();
+        const entries = await Promise.all(group.slots.map(async item => {
+            const root = this.itemNodes[item.slot - 1];
+            if (!root) throw new Error(`item_node_${item.slot} 不存在`);
             const icon = root.getChildByName('item_id')?.getComponent(Sprite);
             const name = root.getChildByPath('item_descri/item_name')?.getComponent(Label);
             const amount = root.getChildByPath('item_descri/item_num')?.getComponent(Label);
             if (!icon || !name || !amount) throw new Error(`item_node_${item.slot} 缺少显示节点`);
+            const frame = await this.actions!.loadItemIcon(item.itemId);
+            return { item, root, icon, name, amount, frame };
+        }));
+        if (!isValid(this, true) || revision !== this.revision ||
+            this.state?.groupId !== state.groupId) return;
+        for (const { item, root, icon, name, amount, frame } of entries) {
+            if (!isValid(root, true) || !isValid(icon, true)) continue;
             name.string = item.itemName;
             amount.string = `x${item.itemNum}`;
-            const frame = await this.actions!.loadItemIcon(item.itemId);
-            if (isValid(this, true) && revision === this.revision &&
-                this.state?.groupId === state.groupId && isValid(icon, true))
-                icon.spriteFrame = frame;
-        }));
+            icon.spriteFrame = frame;
+            root.active = true;
+        }
     }
 
     private async draw(mode: CloudWheelDrawMode): Promise<void> {
@@ -143,6 +155,7 @@ export class WheelGameView extends UIBase {
             if (!isValid(this, true)) return;
             this.pendingRequest = undefined;
             this.freeAdCompleted = false;
+            const previousGroupId = this.state.groupId;
             await this.spinTo(result.reward.slot);
             if (!isValid(this, true)) return;
             const state = Object.assign({}, this.state, {
@@ -153,7 +166,14 @@ export class WheelGameView extends UIBase {
                 freeAvailable: result.freeAvailable,
                 nextResetAt: result.nextResetAt,
             });
-            this.renderState(state);
+            if (state.groupId !== previousGroupId) {
+                // A first prize refreshes the pool immediately; reset the wheel before
+                // swapping its item icons so the next pool does not inherit the old angle.
+                this.wheel!.angle = 0;
+                await this.render(state, this.revision);
+            } else {
+                this.renderState(state);
+            }
             ToastService.show(`获得 ${result.reward.itemName} ×${result.reward.itemNum}`);
         } catch (error) {
             if (!isValid(this, true)) return;
@@ -208,6 +228,10 @@ export class WheelGameView extends UIBase {
 
     private currentCoins(): number {
         return this.actions!.coins();
+    }
+
+    private hideItems(): void {
+        for (const node of this.itemNodes) node.active = false;
     }
 
     private scheduleMidnightReset(): void {

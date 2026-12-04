@@ -250,7 +250,7 @@ export class GameApp {
                 body: { mode, requestId },
             });
             if (!Number.isSafeInteger(result.groupId) || result.groupId <= 0 ||
-                !Number.isSafeInteger(result.leftTimes) || result.leftTimes < 1 || result.leftTimes > 10 ||
+                !Number.isSafeInteger(result.leftTimes) || result.leftTimes < 1 || result.leftTimes > 5 ||
                 !Number.isSafeInteger(result.reward?.slot) || result.reward.slot < 1 || result.reward.slot > 8)
                 throw new Error('抽奖服务返回的数据无效');
             profile = this.heroes.snapshot();
