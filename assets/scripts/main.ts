@@ -15,12 +15,13 @@ export class BootController extends Component {
     private globalUI?: Node;
     private homeReady?: Promise<boolean>;
     private resolveHomeReady?: (ready: boolean) => void;
+    private lastLoadingBucket = -1;
     start(): void {
         this.loading = this.getComponent(LoadingPanel)!;
         PhysicsSystem2D.instance.enable = false;
         game.frameRate = 30;
         (game as any).on(HOME_READY_EVENT, this.onHomeReady, this);
-        if (DEBUG) (globalThis as any).__runeStartup = { snapshot: () => StartupTrace.snapshot() };
+        (globalThis as any).__runeStartup = { snapshot: () => StartupTrace.snapshot() };
         director.once(Director.EVENT_AFTER_DRAW, this.afterFirstDraw, this);
     }
     private afterFirstDraw(): void {
@@ -32,7 +33,9 @@ export class BootController extends Component {
     private async load(): Promise<void> {
         if (this.busy) return;
         this.busy = true;
+        this.lastLoadingBucket = -1;
         this.prepareHomeReadyGate();
+        StartupTrace.mark('loading-start');
         this.loading.begin('符石战场', () => { void this.load(); });
         try {
             const app = GameApp.instance;
@@ -61,7 +64,15 @@ export class BootController extends Component {
                     }));
                 },
             });
-            await this.flow.run(state => { if (this.isValid) this.loading.setProgress(state); });
+            await this.flow.run(state => {
+                if (this.isValid) this.loading.setProgress(state);
+                const bucket = Math.floor(state.progress * 10) * 10;
+                if (bucket > this.lastLoadingBucket && bucket > 0) {
+                    this.lastLoadingBucket = bucket;
+                    StartupTrace.event(`loading-${bucket}%`, state.message);
+                }
+            });
+            StartupTrace.mark('startup-flow-complete');
             if (!app.tutorial.needsTutorial()) {
                 this.loading.setProgress({ progress: .98, message: '显示大厅界面' });
                 const ready = await this.waitForHomeReady(20);
@@ -72,9 +83,11 @@ export class BootController extends Component {
             await this.loading.finish('加载完成');
             this.loading.hide();
             game.emit(LOBBY_VISIBLE_EVENT);
+            StartupTrace.mark('first-screen-complete');
             this.node.destroy();
         }
         catch (error) {
+            StartupTrace.event('startup-failed', String(error));
             SceneFlow.instance.abandonPreparations();
             if (this.isValid) this.loading.fail(error);
         }

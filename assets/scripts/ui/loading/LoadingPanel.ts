@@ -5,7 +5,7 @@ import type { LoadingState } from '../../core/LoadingState';
 const SMOOTHING_RATE = 7.5;
 const MIN_CATCH_UP_RATE = 0.04;
 const IDLE_CREEP_RATE = 0.008;
-const IDLE_LOOKAHEAD = 0.035;
+const IDLE_LOOKAHEAD = 0.06;
 const MAX_FAKE_PROGRESS = 0.96;
 const FINISH_EPSILON = 0.0005;
 

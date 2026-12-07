@@ -181,7 +181,6 @@ export class MatchController extends Component {
     async start(): Promise<void> {
         this.metricsStartedAt = this.clock();
         try {
-            game.frameRate = 60;
             if (DEBUG && !MatchController.tuningStore) {
                 MatchController.tuningStore = new BattleTuningStore(sys.localStorage);
                 MatchController.tuningStore.restore();
@@ -379,6 +378,9 @@ export class MatchController extends Component {
             console.info(`[Battle] matched opponent: ${match.red.nickname}`);
             await new Promise<void>(resolve => this.scheduleOnce(resolve, MATCH_TIMING.lock));
             if (!isValid(this, true) || this.leaving) return;
+            // Loading and matchmaking stay at the 30fps lobby cadence. Raise the
+            // frame rate only when the animated battle presentation becomes visible.
+            game.frameRate = 60;
             const vsNode = instantiate(vsPrefab); this.setUILayer(vsNode); this.node.addChild(vsNode);
             const vsOpacity = vsNode.getComponent(UIOpacity) ?? vsNode.addComponent(UIOpacity);
             vsOpacity.opacity = 0;
@@ -405,6 +407,9 @@ export class MatchController extends Component {
             }
             this.interactiveAt = this.clock();
             StartupTrace.mark('battle-interactive');
+            if (tutorialBattle) StartupTrace.mark('tutorial-interactive');
+            // Combat audio is remote; warm it only after the battle is interactive.
+            AudioService.preloadCombat();
             if (tutorialBattle) {
                 console.info(`[Battle] tutorial interactive (${Math.round(this.clock() - this.metricsStartedAt)}ms), starting silent content prewarm`);
                 RemoteContentPrewarm.start(app);

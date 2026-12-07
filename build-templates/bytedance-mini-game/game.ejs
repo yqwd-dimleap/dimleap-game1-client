@@ -1,3 +1,6 @@
+GameGlobal.__FZ_BOOT_EPOCH_MS = Date.now();
+console.log('[StartupTiming] game-script-start 0ms');
+
 // Load Gravity Engine only when the Douyin flow has a server-verified openid.
 GameGlobal.FZLoadGravityEngine = function () {
     if (!GameGlobal.FZGravityEngine) {

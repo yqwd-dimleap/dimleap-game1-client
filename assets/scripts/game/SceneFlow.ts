@@ -7,6 +7,7 @@ export type Route = 'home' | 'battle';
 import { HERO_IDS } from '../model/config/PrototypeConfig';
 import type { LoadingState } from '../core/LoadingState';
 import { DEBUG } from 'cc/env';
+import { StartupTrace } from '../core/StartupTrace';
 export type { LoadingState } from '../core/LoadingState';
 const ROUTES = {
     home: { bundle: 'main', scene: 'main', prefabs: [] as string[] },
@@ -95,6 +96,7 @@ export class SceneFlow {
         if (this.preparedTutorial) return Promise.resolve();
         if (this.tutorialPreparation) return this.tutorialPreparation;
         const task = (async () => {
+            StartupTrace.mark('tutorial-prep-start');
             await app.initialize();
             const scope = app.res.createScope('prepare:tutorial');
             const started = Date.now();
@@ -116,6 +118,7 @@ export class SceneFlow {
                 })));
                 this.preparedTutorial = { scope };
                 console.info(`[Boot] tutorial resources ready (${Date.now() - started}ms)`);
+                StartupTrace.mark('tutorial-prep-ready');
             } catch (error) {
                 console.error('[Boot] tutorial resource preload failed', error);
                 scope.dispose();

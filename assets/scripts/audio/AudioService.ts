@@ -85,6 +85,7 @@ export class AudioService {
     private musicRequest = 0;
     private musicPauseDepth = 0;
     private preloadStarted = false;
+    private combatPreloadStarted = false;
 
     static configure(res: Res, settings: Readonly<AudioSettings>): void {
         AudioService.singleton.configure(res, settings);
@@ -133,6 +134,10 @@ export class AudioService {
 
     static resumeMusic(): void {
         AudioService.singleton.resumeMusic();
+    }
+
+    static preloadCombat(): void {
+        AudioService.singleton.startCombatPreload();
     }
 
     private configure(res: Res, settings: Readonly<AudioSettings>): void {
@@ -260,17 +265,29 @@ export class AudioService {
         this.preloadStarted = true;
         void (async () => {
             try {
-                // Lobby audio is local and must be ready before the remote combat audio.
+                // Only local lobby audio belongs on the first-screen critical path.
                 await this.res!.bundle(BUNDLES.ui);
                 await Promise.all(Array.from(UI_AUDIO_CLIPS).map(name => this.loadClip(name)));
+            } catch (error) {
+                console.warn('[Audio] preload failed; will retry on first cue', error);
+                this.preloadStarted = false;
+            }
+        })();
+    }
+
+    private startCombatPreload(): void {
+        if (this.combatPreloadStarted || !this.res) return;
+        this.combatPreloadStarted = true;
+        void (async () => {
+            try {
                 await this.res!.bundle(BUNDLES.audio);
                 const names = Array.from(new Set(ESSENTIAL_CLIPS));
                 await Promise.all(names.map(name => this.loadClip(name).catch(error => {
                     console.warn(`[Audio] essential clip failed: ${name}`, error);
                 })));
             } catch (error) {
-                console.warn('[Audio] preload failed; will retry on first cue', error);
-                this.preloadStarted = false;
+                console.warn('[Audio] combat preload failed; clips load on first cue', error);
+                this.combatPreloadStarted = false;
             }
         })();
     }

@@ -10,6 +10,7 @@ import { HeroesController } from '../heroes/HeroesController';
 import { SeasonController } from '../season/SeasonController';
 import { ModalHost } from '../../ui/common/ModalHost';
 import { HOME_READY_EVENT } from '../StartupFlow';
+import { StartupTrace } from '../../core/StartupTrace';
 const { ccclass } = _decorator;
 const HERO_WAITING_MIN_MS = 1000;
 
@@ -96,6 +97,7 @@ export class HomeShellController extends Component {
             if (!isValid(this, true)) return;
             const status = this.node.getChildByName('ShellStatus'); if (status) status.active = false;
             game.emit(HOME_READY_EVENT, true);
+            StartupTrace.mark('lobby-ready');
         } catch (error) {
             if (!isValid(this, true)) return;
             console.error('[Home shell]', error);

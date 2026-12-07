@@ -110,8 +110,6 @@ export class RemoteContentPrewarm {
             if (!shouldRun()) return;
             await this.prewarmBattleMaps(app, shouldRun);
             if (!shouldRun()) return;
-            await this.prewarmFullRemoteBundles(app, remoteBundles, shouldRun);
-            if (!shouldRun()) return;
             this.completed = true;
             console.info(`[RemotePrewarm] idle prewarm complete | remoteBundles=${remoteBundles.join(',')}`);
         })();
@@ -166,42 +164,6 @@ export class RemoteContentPrewarm {
         );
         if (loaded > 0)
             console.info(`[RemotePrewarm] battle maps ready (${loaded} maps, ${Date.now() - started}ms)`);
-    }
-
-    private static async prewarmFullRemoteBundles(
-        app: GameApp,
-        names: readonly string[],
-        shouldRun: () => boolean,
-    ): Promise<void> {
-        for (const name of names) {
-            if (!shouldRun()) return;
-            const started = Date.now();
-            try {
-                const bundle = await app.res.bundle(name);
-                const infos = bundle.getDirWithPath('', null);
-                const byType = new Map<Constructor<Asset>, Set<string>>();
-                for (const info of infos) {
-                    if (!info.ctor) continue;
-                    const paths = byType.get(info.ctor) ?? new Set<string>();
-                    paths.add(info.path);
-                    byType.set(info.ctor, paths);
-                }
-                console.info(`[RemotePrewarm] full bundle begin: ${name} | ` +
-                    `assets=${infos.length} | groups=${byType.size}`);
-                let queued = 0;
-                await this.runLimited(Array.from(byType).map(([type, paths]) => async () => {
-                    queued += await this.preloadBatches(
-                        app, name, Array.from(paths), type, shouldRun, ASSET_BATCH_SIZE,
-                    );
-                }), ASSET_GROUP_CONCURRENCY, shouldRun);
-                console.info(`[RemotePrewarm] full bundle complete: ${name} | ` +
-                    `assets=${infos.length} | newlyQueued=${queued} | elapsedMs=${Date.now() - started}`);
-            } catch (error) {
-                console.warn(`[RemotePrewarm] full bundle failed: ${name} | ` +
-                    `elapsedMs=${Date.now() - started}`, error);
-            }
-            await nextIdle();
-        }
     }
 
     private static async preloadBatches<T extends Asset>(
