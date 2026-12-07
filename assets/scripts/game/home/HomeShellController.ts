@@ -13,6 +13,15 @@ import { HOME_READY_EVENT } from '../StartupFlow';
 const { ccclass } = _decorator;
 const HERO_WAITING_MIN_MS = 1000;
 
+/** Douyin can lose a downloaded temp file before Cocos reads it; the page can stay interactive. */
+export function isRecoverableDouyinTempFileError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error);
+    const tempPath = /ttfile:\/\/temp\/tma\/downloadfile\//i.test(message);
+    const readFailure = /(?:read\s*file.*(?:fail|failed)|no such file or directory)/i.test(message);
+    const retryExhausted = /downloadFile:fail temp file unavailable after retry/i.test(message);
+    return retryExhausted || (tempPath && readFailure);
+}
+
 /** Scene owns the Canvas; the bundle owns the complete editable HomeView prefab. */
 @ccclass('HomeShellController')
 export class HomeShellController extends Component {
@@ -111,7 +120,15 @@ export class HomeShellController extends Component {
             if (!isValid(this, true) || selection !== this.selection) return;
             if (changed) { this.shell?.selected(page); this.shell?.status(''); }
         } catch (error) {
-            if (isValid(this, true) && selection === this.selection) this.shell?.status(`页面加载失败，可再次点击重试：${String(error)}`);
+            if (isValid(this, true) && selection === this.selection) {
+                if (isRecoverableDouyinTempFileError(error)) {
+                    // Keep the current page usable. The download layer has already retried.
+                    console.warn('[Home shell] recoverable Douyin temp-file load failure', error);
+                    this.shell?.status('');
+                } else {
+                    this.shell?.status(`页面加载失败，可再次点击重试：${String(error)}`);
+                }
+            }
         } finally {
             if (selection === this.selection) {
                 this.shell?.setWaiting(false);

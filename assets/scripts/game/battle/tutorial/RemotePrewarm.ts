@@ -6,9 +6,16 @@ import { HERO_ICON_PATHS } from '../../../model/hero/HeroPortraits';
 import type { GameApp } from '../../GameApp';
 import { BATTLE_MAPS, battleContentReferences } from '../BattleContent';
 
-const ASSET_BATCH_SIZE = 4;
-const ASSET_GROUP_CONCURRENCY = 2;
-const BUNDLE_CONFIG_CONCURRENCY = 3;
+const ASSET_BATCH_SIZE = 3;
+const ASSET_GROUP_CONCURRENCY = 1;
+const BUNDLE_CONFIG_CONCURRENCY = 2;
+const LOBBY_PREWARM_BUNDLES = new Set<string>([
+    BUNDLES.config,
+    BUNDLES.heroes,
+    BUNDLES.map,
+    BUNDLES.combatShared,
+    BUNDLES.combatHeroes,
+]);
 
 interface IdleWindow {
     requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
@@ -33,7 +40,7 @@ export class RemoteContentPrewarm {
         if (this.pending || this.completed) return;
         // A battle entry intentionally interrupts speculative downloads. Retry from
         // the remaining cache entries when the cached lobby is shown again.
-        this.run(app, this.started ? 250 : 500, shouldRun);
+        this.run(app, this.started ? 500 : 1_000, shouldRun);
         this.started = true;
     }
 
@@ -55,7 +62,8 @@ export class RemoteContentPrewarm {
             await nextIdle();
             if (!shouldRun()) return;
             const remoteBundles = Object.entries(app.config.bundles)
-                .filter(([, definition]) => definition.delivery === 'remote')
+                .filter(([name, definition]) =>
+                    definition.delivery === 'remote' && LOBBY_PREWARM_BUNDLES.has(name))
                 .map(([name]) => name);
             const configBundles = Array.from(new Set([BUNDLES.battleRuntime, ...remoteBundles]));
             console.info('[RemotePrewarm] idle prewarm begin');

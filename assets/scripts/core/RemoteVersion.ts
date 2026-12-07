@@ -18,6 +18,9 @@ export interface RemoteVersionManifest {
     next?: string;
     gray_percent?: number;
     force_restart?: boolean;
+    /** Package release range allowed to use this remote content family. */
+    min_package_version?: string;
+    max_package_version?: string;
     /** Per-bundle directory overrides, for example { map_bundle: "1.0.4" }. */
     bundles?: Record<string, string>;
     updated_at?: string;
@@ -67,6 +70,33 @@ function optionalVersion(source: Record<string, unknown>, key: string): string |
     return normalizeRemoteVersion(source[key]);
 }
 
+function compareVersionTokens(left: string, right: string): number {
+    const a = left.split(/[._-]/).filter(Boolean);
+    const b = right.split(/[._-]/).filter(Boolean);
+    const length = Math.max(a.length, b.length);
+    for (let i = 0; i < length; i++) {
+        const av = a[i] === undefined ? '0' : a[i];
+        const bv = b[i] === undefined ? '0' : b[i];
+        if (av === bv) continue;
+        const an = /^\d+$/.test(av) ? Number(av) : NaN;
+        const bn = /^\d+$/.test(bv) ? Number(bv) : NaN;
+        if (Number.isFinite(an) && Number.isFinite(bn) && an !== bn) return an < bn ? -1 : 1;
+        if (Number.isFinite(an) !== Number.isFinite(bn)) return Number.isFinite(an) ? 1 : -1;
+        return av.localeCompare(bv) < 0 ? -1 : 1;
+    }
+    return 0;
+}
+
+export function remoteManifestSupportsPackage(
+    manifest: RemoteVersionManifest,
+    packageVersion: string,
+): boolean {
+    const current = normalizeRemoteVersion(packageVersion);
+    if (manifest.min_package_version && compareVersionTokens(current, manifest.min_package_version) < 0) return false;
+    if (manifest.max_package_version && compareVersionTokens(current, manifest.max_package_version) > 0) return false;
+    return true;
+}
+
 /** Validate untrusted CDN JSON before any value is used to build a URL. */
 export function parseRemoteVersionManifest(value: unknown): RemoteVersionManifest {
     if (!isRecord(value)) throw new Error('远程版本清单不是对象');
@@ -81,7 +111,12 @@ export function parseRemoteVersionManifest(value: unknown): RemoteVersionManifes
         rollback_to: value.rollback_to === null || value.rollback_to === undefined ? null : normalizeRemoteVersion(value.rollback_to),
         next: optionalVersion(value, 'next'),
         force_restart: value.force_restart === true,
+        min_package_version: optionalVersion(value, 'min_package_version'),
+        max_package_version: optionalVersion(value, 'max_package_version'),
     };
+    if (manifest.min_package_version && manifest.max_package_version &&
+        compareVersionTokens(manifest.min_package_version, manifest.max_package_version) > 0)
+        throw new Error('远程版本清单的主包兼容范围无效');
     if (value.gray_percent !== undefined) {
         if (typeof value.gray_percent !== 'number' || !Number.isFinite(value.gray_percent) ||
             value.gray_percent < 0 || value.gray_percent > 1)
@@ -227,7 +262,9 @@ export class RemoteVersionManager {
     }
 
     private async fetchManifest(): Promise<RemoteVersionSnapshot> {
-        const cached = readCache(this.storage);
+        const parsedCache = readCache(this.storage);
+        const cached = parsedCache && remoteManifestSupportsPackage(parsedCache.manifest, this.defaultVersion)
+            ? parsedCache : null;
         const url = `${this.baseUrl.replace(/\/+$/, '')}/config/remote_version.json`;
         let lastError: unknown;
         for (let attempt = 0; attempt < RETRY_DELAYS_MS.length; attempt++) {
@@ -240,6 +277,15 @@ export class RemoteVersionManager {
                     timeoutMs: MANIFEST_TIMEOUT_MS,
                 });
                 const manifest = parseRemoteVersionManifest(data);
+                if (!remoteManifestSupportsPackage(manifest, this.defaultVersion)) {
+                    const fallback = normalizeRemoteVersion(this.defaultVersion);
+                    console.warn(
+                        `[RemoteVersion] remote ${manifest.current} requires package ` +
+                        `${manifest.min_package_version || '-'}..${manifest.max_package_version || '-'}; ` +
+                        `package ${fallback} keeps its own remote family`,
+                    );
+                    return Object.freeze({ activeVersion: fallback, source: 'config', fetchedAt: 0, manifest: null });
+                }
                 const activeVersion = selectRemoteVersion(manifest, this.storage);
                 const fetchedAt = Date.now();
                 writeCache(this.storage, { cacheVersion: 1, activeVersion, fetchedAt, manifest });

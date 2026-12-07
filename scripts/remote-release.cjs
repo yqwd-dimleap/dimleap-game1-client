@@ -11,7 +11,7 @@ const versionPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 function usage() {
     console.log([
         'Usage:',
-        '  node scripts/remote-release.cjs stage <version> [--source <remote-dir>] [--out <dir>] [--fallback <version>]',
+        '  node scripts/remote-release.cjs stage <version> [--source <remote-dir>] [--out <dir>] [--fallback <version>] [--min-package <version>] [--max-package <version>]',
         '  node scripts/remote-release.cjs activate <version> [--out <dir>]',
         '  node scripts/remote-release.cjs rollback <version> [--out <dir>]',
         '  node scripts/remote-release.cjs verify [--out <dir>]',
@@ -154,6 +154,14 @@ function stage(command, options) {
         .map(([name, value]) => [name, version(value, `${name} version`)]));
     const fallback = options.fallback ? version(options.fallback, 'fallback')
         : previous || existing?.fallback || selectedVersion;
+    const minPackageVersion = options.minPackage
+        ? version(options.minPackage, 'min-package') : selectedVersion;
+    const maxPackageVersion = options.maxPackage
+        ? version(options.maxPackage, 'max-package')
+        : existing?.max_package_version ? version(existing.max_package_version, 'max-package') : undefined;
+    if (maxPackageVersion && maxPackageVersion !== minPackageVersion &&
+        maxPackageVersion.localeCompare(minPackageVersion, undefined, { numeric: true }) < 0)
+        throw new Error(`invalid package compatibility range: ${minPackageVersion}..${maxPackageVersion}`);
     const updatedAt = new Date().toISOString();
     const release = {
         schema: 1,
@@ -174,6 +182,8 @@ function stage(command, options) {
         next: null,
         gray_percent: 0,
         force_restart: false,
+        min_package_version: minPackageVersion,
+        ...(maxPackageVersion ? { max_package_version: maxPackageVersion } : {}),
         // Keep explicit mappings for renamed/retired bundles so older clients can
         // continue loading their immutable previous directories.
         bundles: {
@@ -237,6 +247,9 @@ function verify(options) {
         assertBundleConfig(remoteDirectory(output, version(value, `${name} version`)), name);
     }
     console.log(`[remote] verified current=${selected}, ${checks.length} bundle mappings`);
+    if (manifest.min_package_version || manifest.max_package_version) {
+        console.log(`[remote] package compatibility ${manifest.min_package_version || '-'}..${manifest.max_package_version || '-'}`);
+    }
 }
 
 try {

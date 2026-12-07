@@ -6,6 +6,99 @@ GameGlobal.FZLoadGravityEngine = function () {
     return GameGlobal.FZGravityEngine;
 };
 
+// Douyin can return a tempFilePath from downloadFile before that temp file is
+// readable. Validate it before Cocos reads it and retry the whole download.
+(function installDouyinDownloadRetry() {
+    if (typeof tt === 'undefined' || typeof tt.downloadFile !== 'function' ||
+        typeof tt.getFileSystemManager !== 'function') return;
+    const originalDownload = tt.downloadFile;
+    if (originalDownload.__fzTempRetryInstalled) return;
+    const fs = tt.getFileSystemManager();
+    if (!fs || typeof fs.access !== 'function') return;
+    const retryDelays = [0, 150, 400];
+
+    function finishFail(options, error) {
+        if (typeof options.fail === 'function') options.fail(error);
+        if (typeof options.complete === 'function') options.complete(error);
+    }
+
+    function startAttempt(options, attempt, controller, progress) {
+        if (attempt >= retryDelays.length) {
+            finishFail(options, { errMsg: 'downloadFile:fail temp file unavailable after retry' });
+            return;
+        }
+        const delay = retryDelays[attempt];
+        const run = function () {
+            const request = {};
+            Object.keys(options).forEach(function (key) {
+                if (key !== 'success' && key !== 'fail' && key !== 'complete' &&
+                    key !== 'onProgressUpdate') request[key] = options[key];
+            });
+            request.success = function (result) {
+                if (!result || result.statusCode !== 200) {
+                    if (typeof options.success === 'function') options.success(result);
+                    if (typeof options.complete === 'function') options.complete(result);
+                    return;
+                }
+                const path = result.tempFilePath || result.filePath;
+                if (!path) {
+                    startAttempt(options, attempt + 1, controller, progress);
+                    return;
+                }
+                fs.access({
+                    path: path,
+                    success: function () {
+                        if (typeof options.success === 'function') options.success(result);
+                        if (typeof options.complete === 'function') options.complete(result);
+                    },
+                    fail: function (error) {
+                        console.warn('[DouyinDownload] temp file missing, retrying attempt=' + (attempt + 2) +
+                            ' path=' + path, error);
+                        startAttempt(options, attempt + 1, controller, progress);
+                    },
+                });
+            };
+            request.fail = function (error) {
+                if (attempt + 1 < retryDelays.length) {
+                    console.warn('[DouyinDownload] download failed, retrying attempt=' +
+                        (attempt + 2) + ' url=' + options.url, error);
+                    startAttempt(options, attempt + 1, controller, progress);
+                } else {
+                    finishFail(options, error);
+                }
+            };
+            const task = originalDownload(request);
+            controller.task = task;
+            if (progress && task && typeof task.onProgressUpdate === 'function') {
+                task.onProgressUpdate(progress);
+            }
+        };
+        if (delay > 0) setTimeout(run, delay);
+        else run();
+    }
+
+    const wrapped = function (options) {
+        const request = options || {};
+        let progress = typeof request.onProgressUpdate === 'function' ? request.onProgressUpdate : null;
+        const controller = {
+            task: null,
+            abort: function () {
+                if (controller.task && typeof controller.task.abort === 'function') controller.task.abort();
+            },
+            onProgressUpdate: function (callback) {
+                progress = callback;
+                if (controller.task && typeof controller.task.onProgressUpdate === 'function') {
+                    controller.task.onProgressUpdate(callback);
+                }
+            },
+        };
+        startAttempt(request, 0, controller, progress);
+        return controller;
+    };
+    wrapped.__fzTempRetryInstalled = true;
+    tt.downloadFile = wrapped;
+})();
+
 <% if (isUsePhysX) { %>
 const systemInfo = tt.getSystemInfoSync();
 // a hack way to load physics provide by bytedance
