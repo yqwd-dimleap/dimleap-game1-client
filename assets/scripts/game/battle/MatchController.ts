@@ -4,6 +4,7 @@ import type { AIRow } from '../../model/config/GameTables';
 import { MatchView } from './presentation/MatchView';
 import { MatchOverlayHandoff } from './MatchOverlayHandoff';
 import { VSView } from './presentation/VSView';
+import { BATTLE_VISUAL_SCALE } from '../../model/config/BattleVisualScale';
 import { BattleSettlementView } from './presentation/BattleSettlementView';
 import { RoundSettlementView } from './presentation/RoundSettlementView';
 import { BattlePauseView } from './presentation/BattlePauseView';
@@ -638,7 +639,7 @@ export class MatchController extends Component {
         } finally { sling.reset(); }
     }
     private get tokenMountHeight(): number {
-        return this.troopAssets.tokenBaseMountHeight(this.session.turn) * TokenBody.boardScale;
+        return this.troopAssets.tokenBaseMountHeight(this.session.turn) * BATTLE_VISUAL_SCALE.tokenBase;
     }
     private spawnPoint(): Point {
         return this.board.getComponent(UITransform)!.convertToNodeSpaceAR(this.sling().mountedWorldPosition(this.tokenMountHeight, true));

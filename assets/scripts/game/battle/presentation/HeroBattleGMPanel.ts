@@ -2,7 +2,8 @@ import { _decorator, Button, Color, Component, Graphics, Label, Node, Prefab, To
 import { ResourceScope } from '../../../core/ResourceScope';
 import { BUNDLES } from '../../../core/Bundles';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
-import { HEROES, HERO_IDS, HeroId } from '../../../model/config/PrototypeConfig';
+import { HEROES, HERO_IDS, HeroId, RULES } from '../../../model/config/PrototypeConfig';
+import { BATTLE_VISUAL_SCALE } from '../../../model/config/BattleVisualScale';
 import { heroStats } from '../../../model/hero/HeroProgress';
 import { attackTiming, rangedAttack } from '../../../model/battle/CombatTiming';
 import { CombatModel, UnitState } from '../../../model/battle/CombatModel';
@@ -45,7 +46,7 @@ export class HeroBattleGMPanel extends Component {
     private accumulator = 0;
     private serial = -1;
     private launched = false;
-    private previewScale = BATTLE_FEEDBACK.troopScale;
+    private previewScale = BATTLE_VISUAL_SCALE.combatTroop;
     private hitOpacity = BATTLE_FEEDBACK.hitOpacity;
     private enemyOutlineScale = BATTLE_FEEDBACK.enemyOutlineScale;
     private configEditor!: HeroConfigEditor;
@@ -340,8 +341,9 @@ export class HeroBattleGMPanel extends Component {
         this.arrows?.setSpeed(paused ? 0 : 1);
     }
     private changePreviewScale(delta: number): void {
-        this.previewScale = feedbackValue(this.previewScale + delta, BATTLE_FEEDBACK.troopScale, TROOP_SCALE_LIMIT);
-        BATTLE_FEEDBACK.troopScale = this.previewScale;
+        this.previewScale = feedbackValue(this.previewScale + delta, BATTLE_VISUAL_SCALE.combatTroop, TROOP_SCALE_LIMIT);
+        BATTLE_VISUAL_SCALE.combatTroop = this.previewScale;
+        RULES.troopScale = this.previewScale;
         this.applyPreviewScale();
         this.renderScaleInfo(heroStats(this.selected, 1).range);
     }

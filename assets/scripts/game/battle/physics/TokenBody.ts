@@ -5,6 +5,7 @@ import { TroopAssets } from '../presentation/TroopAssets';
 import { TroopSpineView } from '../presentation/TroopSpineView';
 import { deploymentTroopCount, heroStats } from '../../../model/hero/HeroProgress';
 import { TokenBaseView } from '../presentation/TokenBaseView';
+import { BATTLE_VISUAL_SCALE } from '../../../model/config/BattleVisualScale';
 const { ccclass } = _decorator;
 const BONUS_COLOR = new Color().fromHEX('#52FF56');
 const NORMAL_COLOR = new Color().fromHEX('#FFFFFF');
@@ -13,7 +14,6 @@ const LOSS_COLOR = new Color().fromHEX('#FF4D4D');
 
 @ccclass('TokenBody')
 export class TokenBody extends Component {
-    static readonly boardScale = 1;
     id = 0;
     team: Team = 0;
     hero: HeroId = 'shield';
@@ -50,7 +50,7 @@ export class TokenBody extends Component {
         this.assets = assets; this.shownCount = -1;
         const base = this.node.getChildByName('Board')!;
         this.baseView = new TokenBaseView(base, assets.tokenBase, team, live);
-        base.setScale(TokenBody.boardScale, TokenBody.boardScale, 1);
+        base.setScale(BATTLE_VISUAL_SCALE.tokenBase, BATTLE_VISUAL_SCALE.tokenBase, 1);
         const glyph = this.node.getChildByName('Glyph')!.getComponent(Label)!;
         glyph.string = HEROES[hero].glyph; glyph.fontSize = 36; glyph.isBold = true;
         glyph.color = new Color().fromHEX('#33261B');
@@ -128,6 +128,8 @@ export class TokenBody extends Component {
         this.bonusNode.active = false;
     }
     applyTuning(): void {
+        this.node.getChildByName('Board')?.setScale(
+            BATTLE_VISUAL_SCALE.tokenBase, BATTLE_VISUAL_SCALE.tokenBase, 1);
         this.body.linearDamping = RULES.damping;
         const collider = this.getComponent(CircleCollider2D)!;
         if (collider.restitution !== RULES.restitution) {

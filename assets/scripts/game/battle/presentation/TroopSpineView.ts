@@ -1,8 +1,9 @@
 import { _decorator, Component, Node, UIOpacity, UITransform, isValid, sp } from 'cc';
-import { HeroId, RULES, Team } from '../../../model/config/PrototypeConfig';
+import { HeroId, Team } from '../../../model/config/PrototypeConfig';
 import { rangedAttack } from '../../../model/battle/CombatTiming';
 import { TroopAssets } from './TroopAssets';
 import { BATTLE_FEEDBACK, DEFAULT_HIT_OPACITY } from './BattleFeedbackSettings';
+import { BATTLE_VISUAL_SCALE } from '../../../model/config/BattleVisualScale';
 const { ccclass } = _decorator;
 
 const HIT_FADE_SECONDS = .7;
@@ -36,7 +37,7 @@ export class TroopSpineView extends Component {
         this.displayRole = role; this.applyDisplayScale();
     }
     applyDisplayScale(): void {
-        const scale = this.displayRole === 'token' ? RULES.tokenTroopScale : BATTLE_FEEDBACK.troopScale;
+        const scale = this.displayRole === 'token' ? BATTLE_VISUAL_SCALE.tokenTroop : BATTLE_VISUAL_SCALE.combatTroop;
         this.node.setScale(scale * this.arrivalScale, scale * this.arrivalScale, 1);
     }
     setArrivalScale(scale: number): void { this.arrivalScale = scale; this.applyDisplayScale(); }

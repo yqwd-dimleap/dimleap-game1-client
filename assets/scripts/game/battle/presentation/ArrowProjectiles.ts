@@ -2,7 +2,7 @@ import { instantiate, Node, Prefab, sp } from 'cc';
 import { AttackEvent, ProjectileState } from '../../../model/battle/CombatModel';
 import { ProjectileKind, projectilePose, rangedAttack } from '../../../model/battle/CombatTiming';
 import { TroopAssets } from './TroopAssets';
-import { BATTLE_FEEDBACK } from './BattleFeedbackSettings';
+import { BATTLE_VISUAL_SCALE } from '../../../model/config/BattleVisualScale';
 
 /** Shared atlas, bounded pools, and model-owned flight/landing. No target homing in the view. */
 export class ArrowProjectiles {
@@ -26,7 +26,7 @@ export class ArrowProjectiles {
         const { data, clip } = art;
         if (skeleton.skeletonData !== data) skeleton.skeletonData = data;
         const header = (data.skeletonJson as any).skeleton;
-        const defaultScale = art.native ? BATTLE_FEEDBACK.troopScale : impact ? .6 : (kind === 'arrow' ? 14 : kind === 'bolt' ? 18 : 22) / header.height;
+        const defaultScale = art.native ? BATTLE_VISUAL_SCALE.combatTroop : impact ? .6 : (kind === 'arrow' ? 14 : kind === 'bolt' ? 18 : 22) / header.height;
         const scale = (impact ? (art.impactScale ?? art.scale ?? defaultScale) : (art.scale ?? defaultScale))
             * (art.scaleMultiplier ?? 1);
         visual.setScale(scale, scale, 1);

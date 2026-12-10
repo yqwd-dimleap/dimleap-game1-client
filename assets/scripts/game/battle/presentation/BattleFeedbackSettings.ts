@@ -1,9 +1,6 @@
-import { DEFAULT_BATTLE_RULES } from '../../../model/config/BattleRules';
-
 export interface BattleFeedbackSettings {
     healthBars: boolean;
     damageValues: boolean;
-    troopScale: number;
     hitOpacity: number;
     enemyOutlineScale: number;
 }
@@ -26,7 +23,6 @@ const host = globalThis as typeof globalThis & { [SETTINGS_KEY]?: Partial<Battle
 const settings = (host[SETTINGS_KEY] ?? {}) as BattleFeedbackSettings;
 settings.healthBars = typeof settings.healthBars === 'boolean' ? settings.healthBars : true;
 settings.damageValues = typeof settings.damageValues === 'boolean' ? settings.damageValues : true;
-settings.troopScale = feedbackValue(settings.troopScale, DEFAULT_BATTLE_RULES.troopScale, TROOP_SCALE_LIMIT);
 settings.hitOpacity = feedbackValue(settings.hitOpacity, DEFAULT_HIT_OPACITY, HIT_OPACITY_LIMIT);
 settings.enemyOutlineScale = feedbackValue(settings.enemyOutlineScale, 1, ENEMY_OUTLINE_SCALE_LIMIT);
 host[SETTINGS_KEY] = settings;
