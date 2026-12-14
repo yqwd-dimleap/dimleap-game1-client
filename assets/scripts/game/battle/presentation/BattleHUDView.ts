@@ -1,4 +1,13 @@
-import { _decorator, Button, Component, Label, Node, ProgressBar, isValid, sp } from 'cc';
+import {
+    _decorator,
+    Button,
+    Component,
+    isValid,
+    Label,
+    Node,
+    ProgressBar,
+    sp,
+} from 'cc';
 import { GM_VISIBLE } from '../../../core/Gm';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
 import type { BattleMatch } from '../../../model/battle/BattleMatch';
@@ -127,7 +136,9 @@ export class BattleHUDView extends Component {
         const request = ++this.sequenceRequest;
         this.introRunning = true;
         this.pendingTurn = undefined; this.turnKey = `${team}:cannot-turn`;
-        this.hideRoundTurnSpine();
+        // 回合介绍只在单局开始时播放一次。行动点不足可以紧接着出现，
+        // 此处直接清掉介绍节点，避免再次触发“回合一”的退场帧。
+        this.stopSpine(this.roundTurnBanner);
         this.cannotTurnShown = true;
         this.playTurnSpine('buzu', request);
     }
@@ -157,7 +168,7 @@ export class BattleHUDView extends Component {
     }
     dispose(): void {
         this.sequenceRequest++; this.turnRequest++;
-        this.hideRoundTurn(); this.hideCannotTurn();
+        this.hideRoundTurn(true); this.hideCannotTurn();
         this.stopSpine(this.roundTurnBanner);
         this.stopSpine(this.turnBanner);
         this.roundTurnBanner = undefined; this.turnBanner = undefined; this.turnSpineSkin = '';
@@ -178,7 +189,17 @@ export class BattleHUDView extends Component {
     }
 
     private hideRoundTurnSpine(onComplete?: () => void): void {
-        this.playSpineOnce(this.roundTurnBanner, 'out', onComplete);
+        const skeleton = this.roundTurnBanner;
+        const owner = skeleton && isValid(skeleton, true) ? skeleton.node : null;
+        if (!skeleton || !owner?.active || !skeleton.findAnimation('out')) {
+            if (owner) owner.active = false;
+            onComplete?.();
+            return;
+        }
+        this.playSpineOnce(skeleton, 'out', () => {
+            if (skeleton && isValid(skeleton, true) && skeleton.node) skeleton.node.active = false;
+            onComplete?.();
+        });
     }
 
     private playTurnSpine(skin: TurnSpineSkin, sequence = 0): void {
@@ -190,7 +211,7 @@ export class BattleHUDView extends Component {
                 if (request !== this.turnRequest || !isValid(this, true)) return;
                 this.playSpineOnce(this.turnBanner, 'out', () => {
                     if (request !== this.turnRequest || !isValid(this, true)) return;
-                    this.turnBanner!.node.active = false;
+                    if (this.turnBanner && this.turnBanner.node) this.turnBanner.node.active = false;
                     this.turnSpineSkin = '';
                     this.finishRoundIntro(sequence);
                 });
@@ -217,7 +238,8 @@ export class BattleHUDView extends Component {
     }
 
     private playSpineOnce(skeleton: sp.Skeleton | undefined, clip: string, onComplete?: () => void): void {
-        if (!skeleton?.skeletonData || !skeleton.node.active || !skeleton.findAnimation(clip)) return;
+        const owner = skeleton && isValid(skeleton, true) ? skeleton.node : null;
+        if (!skeleton?.skeletonData || !owner?.active || !skeleton.findAnimation(clip)) return;
         skeleton.paused = false; skeleton.timeScale = 1;
         skeleton.clearTracks(); skeleton.setToSetupPose();
         this.listenForCompletion(skeleton, clip, onComplete);

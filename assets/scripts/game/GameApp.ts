@@ -1,6 +1,11 @@
 import type { BattleMatch } from '../model/battle/BattleMatch';
 import { GameTables, GAME_TABLE_NAMES, TableDocuments } from '../model/config/GameTables';
-import { HeroProfile, HeroProgressStore, STARTER_LINEUP } from '../model/hero/HeroProgress';
+import {
+    HeroProfile,
+    HeroProgressStore,
+    MAX_LINEUP_SLOTS,
+    STARTER_LINEUP,
+} from '../model/hero/HeroProgress';
 import { JsonAsset, resources, sys } from 'cc';
 import { AppConfig, parseConfig, resolveApiBaseUrl } from '../core/Config';
 import { EventBus } from '../core/EventBus';
@@ -455,6 +460,7 @@ export class GameApp {
             },
         };
         this.profile = this.buildProfile();
+        this.heroes.configureLineupStorage(`runestone.hero.lineup-unlocks.${player.playerId}`);
         const cloudProfile: HeroProfile = {
             schema: 1,
             coins: player.coins,
@@ -478,11 +484,14 @@ export class GameApp {
     }
 
     private validateLineup(lineup: readonly (string | null)[], heroes: CloudBootstrap['heroes']): (HeroId | null)[] {
-        const valid = Array.from({ length: 5 }, (_, index) => {
+        const valid = Array.from({ length: MAX_LINEUP_SLOTS }, (_, index) => {
             const id = lineup[index];
             return id && HERO_IDS.includes(id as HeroId) && heroes[id]?.unlocked ? id as HeroId : null;
         });
-        return valid.some(Boolean) ? valid : [...STARTER_LINEUP, null];
+        if (valid.some(Boolean)) return valid;
+        valid.fill(null);
+        STARTER_LINEUP.forEach((id, index) => { valid[index] = id; });
+        return valid;
     }
 
     private buildProfile(): Readonly<PlayerProfile> {

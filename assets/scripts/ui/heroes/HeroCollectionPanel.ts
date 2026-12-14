@@ -1,7 +1,7 @@
 import { Button, instantiate, isValid, Node, Prefab, SpriteFrame, UITransform, Vec3, sp } from 'cc';
 import { HeroId, DEPLOYABLE_HERO_IDS } from '../../model/config/PrototypeConfig';
 import { GameTables, HERO_TABLE_IDS } from '../../model/config/GameTables';
-import { HeroProgressStore, heroStats } from '../../model/hero/HeroProgress';
+import { HeroProgressStore, MAX_LINEUP_SLOTS, heroStats } from '../../model/hero/HeroProgress';
 import { HeroCardArt, HeroCardView } from './HeroCardView';
 import { LineupHeroCardView } from './LineupHeroCardView';
 import { HeroReplaceView } from './HeroReplaceView';
@@ -26,15 +26,15 @@ export interface HeroCollectionAssets {
     cardArt?: HeroCardArt;
     preview: (id: HeroId) => Promise<sp.SkeletonData>;
     loadOverlays: () => Promise<HeroOverlayPrefabs>;
+    showRewardedAd: () => Promise<boolean>;
 }
 
 /** Owns instances of the authored templates, while the store owns saved progression. */
 export class HeroCollectionPanel {
-    private static readonly MIN_SCROLL_HEIGHT = 800;
     private static readonly NAV_GAP = 17;
     private selected: HeroId | null = null;
     private cards: HeroCardView[] = [];
-    private slots: { node: Node; card: LineupHeroCardView }[] = [];
+    private slots: { root: Node; node: Node; card: LineupHeroCardView }[] = [];
     private listeners: (() => void)[] = [];
     private owned: Node[] = [];
     private selectionNode?: Node;
@@ -51,6 +51,7 @@ export class HeroCollectionPanel {
     private message = '';
     private disposed = false;
     private actionPending = false;
+    private adPending = false;
     private placementPending = false;
     private replacingId: HeroId | null = null;
     private scrollNode?: Node;
@@ -92,7 +93,7 @@ export class HeroCollectionPanel {
         });
         content.getComponent(UITransform)!.setContentSize(750,
             Math.max(900, Math.ceil(DEPLOYABLE_HERO_IDS.length / 4) * 240));
-        for (let i = 0; i < 5; i++) {
+        for (let i = 0; i < MAX_LINEUP_SLOTS; i++) {
             const slot = node.getChildByPath(`shangzhen_node/Lineup${i + 1}`);
             if (!slot) throw new Error(`Missing lineup slot ${i + 1}`);
             const card = instantiate(assets.lineup);
@@ -101,7 +102,7 @@ export class HeroCollectionPanel {
             card.setPosition(0, 0);
             const view = card.getComponent(LineupHeroCardView);
             if (!view) throw new Error('GoBattleHeroCard requires LineupHeroCardView');
-            this.slots.push({ node: card, card: view });
+            this.slots.push({ root: slot, node: card, card: view });
             const click = (): void => {
                 const id = this.store.snapshot().lineup[i];
                 if (id) {
@@ -112,6 +113,7 @@ export class HeroCollectionPanel {
             slot.on(Button.EventType.CLICK, click);
             this.listeners.push(() => { if (isValid(slot, true)) slot.off(Button.EventType.CLICK, click); });
         }
+        this.bindLineupAdUnlocks();
         this.layout();
         this.refresh();
     }
@@ -131,8 +133,7 @@ export class HeroCollectionPanel {
             new Vec3(scrollBox.x + scrollBox.width * 0.5, scrollBox.y + scrollBox.height, 0));
         const navTop = parentTransform.convertToNodeSpaceAR(
             new Vec3(navBox.x + navBox.width * 0.5, navBox.y + navBox.height, 0));
-        const height = Math.max(HeroCollectionPanel.MIN_SCROLL_HEIGHT,
-            top.y - navTop.y - HeroCollectionPanel.NAV_GAP);
+        const height = Math.max(1, top.y - navTop.y - HeroCollectionPanel.NAV_GAP);
         if (Math.abs(scroll.height - height) < 0.5) return;
 
         scroll.setContentSize(scroll.width, height);
@@ -168,7 +169,9 @@ export class HeroCollectionPanel {
         this.replacingId = id;
         this.replaceSource.set(point);
         this.modals.open(this.replaceNode, { bounds: this.replaceNode.getChildByName('Backdrop') ?? undefined });
-        this.replaceView.show(id, this.store.snapshot().lineup, point, this.replaceSource);
+        const lineup = this.store.snapshot().lineup;
+        const available = lineup.map((_, index) => this.store.isLineupSlotUnlocked(index));
+        this.replaceView.show(id, lineup, available, point, this.replaceSource);
     }
 
     private moveReplace(point: Vec3): void {
@@ -209,6 +212,38 @@ export class HeroCollectionPanel {
             const button = this.node.getChildByName(name);
             // Cloud progression is the only authority; legacy all-unlock controls are retired.
             if (button) button.active = false;
+        }
+    }
+
+    private bindLineupAdUnlocks(): void {
+        for (let index = 0; index < 2; index++) {
+            const button = this.node.getChildByPath(`shangzhen_node/btn_unlock_${index + 1}`);
+            if (!button) continue;
+            const click = (): void => {
+                void this.unlockLineupSlot(index + 6);
+            };
+            button.on(Button.EventType.CLICK, click);
+            this.listeners.push(() => { if (isValid(button, true)) button.off(Button.EventType.CLICK, click); });
+        }
+    }
+
+    private async unlockLineupSlot(index: number): Promise<void> {
+        if (this.disposed || this.adPending || this.actionPending || this.store.isLineupSlotUnlocked(index)) return;
+        this.adPending = true;
+        try {
+            const completed = await this.assets.showRewardedAd();
+            if (!completed) {
+                ToastService.show('完整观看广告后才能解锁上阵位');
+                return;
+            }
+            const result = this.store.unlockLineupSlot(index);
+            this.message = result.message;
+            ToastService.show(result.message);
+        } catch (error) {
+            ToastService.show(`广告暂不可用：${error instanceof Error ? error.message : String(error)}`);
+        } finally {
+            this.adPending = false;
+            if (!this.disposed) this.refresh();
         }
     }
 
@@ -363,14 +398,23 @@ export class HeroCollectionPanel {
         });
         progress.lineup.forEach((id, i) => {
             const slot = this.slots[i];
-            slot.node.active = !!id;
+            const unlocked = this.store.isLineupSlotUnlocked(i);
+            slot.root.active = unlocked;
+            // Empty slots keep their placement root active, but the authored default
+            // 刀兵 artwork must not leak into the lineup until a hero is assigned.
+            slot.node.active = unlocked && !!id;
             if (id) slot.card.render(id, progress.heroes[id].level,
                 this.assets.icons[DEPLOYABLE_HERO_IDS.indexOf(id)] ?? null);
         });
+        for (let index = 0; index < 2; index++) {
+            const button = this.node.getChildByPath(`shangzhen_node/btn_unlock_${index + 1}`);
+            if (button) button.active = !this.store.isLineupSlotUnlocked(index + 6);
+        }
         if (!this.selected) return;
         const id = this.selected;
         const icon = this.assets.icons[DEPLOYABLE_HERO_IDS.indexOf(id)] ?? null;
-        this.selection?.render(progress.lineup.includes(id), progress.lineup.includes(null));
+        this.selection?.render(progress.lineup.includes(id),
+            progress.lineup.some((value, index) => value === null && this.store.isLineupSlotUnlocked(index)));
         this.preview?.render(heroStats(id, progress.heroes[id].level), progress.heroes[id], icon, this.assets.cardArt);
         this.detail?.render(heroStats(id, progress.heroes[id].level), progress.heroes[id], progress.coins, this.message);
     }

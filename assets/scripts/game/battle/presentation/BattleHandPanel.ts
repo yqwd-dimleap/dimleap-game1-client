@@ -1,40 +1,202 @@
-import { _decorator, Component, instantiate, Prefab, ProgressBar, Sprite, Label, SpriteFrame } from 'cc';
+import {
+    _decorator,
+    Button,
+    Component,
+    instantiate,
+    Label,
+    Node,
+    Prefab,
+    Sprite,
+    SpriteFrame,
+} from 'cc';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
 import { HEROES, HeroId } from '../../../model/config/PrototypeConfig';
+import { ToastService } from '../../../ui/common/ToastService';
 import { BattleCardFrames, BattleCardView } from './BattleCardView';
+
+export type DraftRewardKind = 'points' | 'reroll' | 'unlock';
+
+export interface BattleHandActions {
+    selectCandidate(hero: HeroId): void;
+    watchRewarded(action: DraftRewardKind, cardIndex?: number): Promise<boolean>;
+    startBattle(): void;
+}
+
 @_decorator.ccclass('BattleHandPanel')
 export class BattleHandPanel extends Component {
     private ui!: ViewNodes;
-    private cards: BattleCardView[] = [];
-    private hand: HeroId[] = [];
-    private icons!: Partial<Record<HeroId, SpriteFrame>>;
+    private actions?: BattleHandActions;
+    private icons: Partial<Record<HeroId, SpriteFrame>> = {};
     private frames: BattleCardFrames = {};
-    initialize(choose: (hero: HeroId) => void, prefab: Prefab, icons: Partial<Record<HeroId, SpriteFrame>>,
+    private candidates: BattleCardView[] = [];
+    private selectedCardViews: BattleCardView[] = [];
+    private selectedCardNodes: Node[] = [];
+    private draftCandidates: HeroId[] = [];
+    private selectedSlots: Node[] = [];
+    private lockButtons: Node[] = [];
+    private bindings: (() => void)[] = [];
+    private busy = false;
+    private buttonAddPoints?: Node;
+    private buttonReroll?: Node;
+    private buttonStart?: Node;
+
+    initialize(actions: BattleHandActions, cardPrefab: Prefab, icons: Partial<Record<HeroId, SpriteFrame>>,
         frames: BattleCardFrames): void {
-        this.ui = new ViewNodes(this.node); this.icons = icons; this.frames = frames;
-        for (let i = 0; i < 3; i++) {
-            const node = instantiate(prefab);
-            const setLayer = (child: import('cc').Node): void => { child.layer = this.node.layer; child.children.forEach(setLayer); }; setLayer(node);
-            this.ui.path('cards_info/Cards').addChild(node);
-            node.setPosition((i - 1) * 230, 0); node.name = `Card${i + 1}`;
+        this.dispose();
+        this.ui = new ViewNodes(this.node);
+        this.actions = actions;
+        this.icons = icons;
+        this.frames = frames;
+        for (let index = 0; index < 3; index++) {
+            const node = this.ui.path(`select_card/BattleCard_${index + 1}`);
             const view = node.getComponent(BattleCardView);
-            if (!view) throw new Error('BattleCard requires BattleCardView');
-            view.initialize(() => { const id = this.hand[i]; if (id) choose(id); }); this.cards.push(view);
+            if (!view) throw new Error(`BattleHand requires BattleCard_${index + 1}/BattleCardView`);
+            view.initialize(() => {
+                const hero = this.draftCandidates[index];
+                if (hero && !this.busy) this.actions?.selectCandidate(hero);
+            });
+            this.candidates.push(view);
         }
-    }
-    refresh(hand: readonly HeroId[], levels: Partial<Record<HeroId, number>>, points: number, maximum: number,
-        selecting: boolean, show: boolean): void {
-        this.hand = [...hand]; this.node.active = show;
-        this.ui.path('cards_info/Cards').active = selecting;
-        this.ui.at('cards_info', Sprite).enabled = selecting;
-        this.ui.at('cards_info/LeftActionPoint', Label).string = `${points}/${maximum}`;
-        this.ui.at('cards_info/ActionPoint', ProgressBar).progress = maximum > 0 ? points / maximum : 0;
-        this.cards.forEach((view, i) => {
-            const id = this.hand[i]; view.node.active = !!id;
-            if (id) view.render(id, levels[id] ?? 1, this.icons[id] ?? null,
-                selecting && HEROES[id].cost <= points, this.frames);
+
+        for (let index = 0; index < 6; index++) {
+            const slot = this.ui.path(`cards_info/bg/card_${index + 1}`);
+            slot.setScale(1, 1, 1);
+            const card = instantiate(cardPrefab);
+            this.applyUILayer(card, slot.layer);
+            card.setScale(.65, .65, 1);
+            slot.addChild(card);
+            card.active = false;
+            const view = card.getComponent(BattleCardView);
+            if (!view) throw new Error(`BattleHand requires BattleCard model for card_${index + 1}`);
+            const button = card.getComponent(Button);
+            if (button) button.interactable = false;
+            this.selectedCardViews.push(view);
+            this.selectedCardNodes.push(card);
+            this.selectedSlots.push(slot);
+        }
+        for (let index = 0; index < 4; index++) {
+            this.lockButtons.push(this.ui.path(`cards_info/bg/btn_unlock_${index + 1}`));
+        }
+
+        this.buttonAddPoints = this.ui.path('select_card/btn_1');
+        this.buttonReroll = this.ui.path('select_card/btn_2');
+        this.buttonStart = this.ui.path('cards_info/btn_start');
+        this.bindClick(this.buttonAddPoints, () => this.runReward('points'));
+        this.bindClick(this.buttonReroll, () => this.runReward('reroll'));
+        this.lockButtons.forEach((node, index) => {
+            this.bindClick(node, () => this.runReward('unlock', index + 2));
+        });
+        this.bindClick(this.buttonStart, () => {
+            if (!this.busy) this.actions?.startBattle();
         });
     }
-    dispose(): void { this.cards.forEach(card => card.dispose()); }
+
+    refreshDraft(
+        candidates: readonly HeroId[],
+        selectedCards: readonly (HeroId | null)[],
+        unlockedCards: readonly boolean[],
+        levels: Partial<Record<HeroId, number>>,
+        points: number,
+        maximum: number,
+        remaining: number,
+        adPending: boolean,
+        pointsClaimed: boolean,
+    ): void {
+        this.node.active = true;
+        this.ui.path('cards_info').active = true;
+        this.ui.path('select_card').active = true;
+        this.ui.at('cards_info/LeftActionPoint', Label).string = `${points}/${maximum}`;
+        this.busy = adPending;
+        this.draftCandidates = [...candidates];
+        const selectedHeroes = new Set(selectedCards.filter((hero): hero is HeroId => !!hero));
+        this.candidates.forEach((view, index) => {
+            const hero = candidates[index];
+            view.node.active = !!hero;
+            if (hero) {
+                const affordable = HEROES[hero].cost <= remaining;
+                const selected = selectedHeroes.has(hero);
+                view.render(hero, levels[hero] ?? 1, this.icons[hero] ?? null,
+                    !this.busy && affordable && !selected, this.frames, selected);
+            }
+        });
+        this.selectedSlots.forEach((slot, index) => {
+            const unlocked = !!unlockedCards[index];
+            const hero = selectedCards[index];
+            slot.active = unlocked;
+            const card = this.selectedCardViews[index];
+            if (card) card.node.active = unlocked && !!hero;
+            if (hero) this.renderSelectedCard(index, hero, levels[hero] ?? 1);
+            const lock = this.lockButtons[index - 2];
+            if (lock) lock.active = index >= 2 && !unlocked;
+        });
+        // The rewarded +4 action-point action remains available after points are
+        // spent, but only until that reward has been successfully claimed once.
+        this.setButtonEnabled(this.buttonAddPoints, !this.busy && !pointsClaimed);
+        this.setSpriteGrayscale(this.buttonAddPoints, pointsClaimed);
+        this.setButtonEnabled(this.buttonReroll, !this.busy);
+        this.setButtonEnabled(this.buttonStart, !this.busy);
+    }
+
+    hide(): void {
+        if (this.node.isValid) this.node.active = false;
+    }
+
+    dispose(): void {
+        this.bindings.splice(0).forEach(unbind => unbind());
+        this.candidates.forEach(view => view.dispose());
+        this.selectedCardViews.forEach(view => view.dispose());
+        for (const node of this.selectedCardNodes) {
+            if (!node.isValid) continue;
+            node.removeFromParent();
+            node.destroy();
+        }
+        this.candidates = [];
+        this.selectedCardViews = [];
+        this.selectedCardNodes = [];
+        this.selectedSlots = [];
+        this.lockButtons = [];
+        this.draftCandidates = [];
+        this.actions = undefined;
+        this.busy = false;
+    }
+
     onDestroy(): void { this.dispose(); }
+
+    private bindClick(node: Node, callback: () => void): void {
+        const click = (): void => callback();
+        node.on(Button.EventType.CLICK, click);
+        this.bindings.push(() => { if (node.isValid) node.off(Button.EventType.CLICK, click); });
+    }
+
+    private async runReward(action: DraftRewardKind, cardIndex?: number): Promise<void> {
+        if (this.busy || !this.actions) return;
+        this.busy = true;
+        try {
+            const completed = await this.actions.watchRewarded(action, cardIndex);
+            if (!completed) ToastService.show('完整观看广告后才能领取奖励');
+        } catch (error) {
+            ToastService.show(`广告暂不可用：${error instanceof Error ? error.message : String(error)}`);
+        } finally {
+            this.busy = false;
+        }
+    }
+
+    private setButtonEnabled(node: Node | undefined, enabled: boolean): void {
+        const button = node?.getComponent(Button);
+        if (button) button.interactable = enabled;
+    }
+
+    private setSpriteGrayscale(node: Node | undefined, grayscale: boolean): void {
+        const sprite = node?.getComponent(Sprite);
+        if (sprite) sprite.grayscale = grayscale;
+    }
+
+    private renderSelectedCard(index: number, heroId: HeroId, level: number): void {
+        this.selectedCardViews[index]?.render(heroId, level, this.icons[heroId] ?? null, false, this.frames);
+    }
+
+    private applyUILayer(node: Node, layer: number): void {
+        node.layer = layer;
+        for (const child of node.children) this.applyUILayer(child, layer);
+    }
 }

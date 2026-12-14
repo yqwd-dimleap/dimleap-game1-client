@@ -1,11 +1,15 @@
 import { GameTables } from '../config/GameTables';
 import { HeroDefinition, HeroId, HEROES, HERO_IDS, DEPLOYABLE_HERO_IDS, isDeployableHero, setHeroUnlockAllOverride, heroRange, Deployment, Zone, ZONES, bonusAt } from '../config/PrototypeConfig';
+import { sys } from 'cc';
 
 export const STARTER_LINEUP: HeroId[] = ['swordsman', 'archer', 'shield', 'cavalry'];
+export const MAX_LINEUP_SLOTS = 8;
+export const DEFAULT_UNLOCKED_LINEUP_SLOTS = 6;
 export const maxHeroLevel = (): number => GameTables.current.maxHeroLevel;
 export interface HeroProgress { level: number; shards: number; unlocked: boolean }
 export interface HeroProfile {
     schema: 1; coins: number; heroes: Record<HeroId, HeroProgress>; lineup: (HeroId | null)[];
+    lineupUnlocks?: readonly [boolean, boolean];
 }
 export interface ProgressResult { ok: boolean; message: string }
 export interface HeroMutationResult { coins: number; hero: HeroProgress }
@@ -61,7 +65,13 @@ function defaults(): HeroProfile {
         heroes[id] = { level: 1, shards: 0, unlocked };
     }
     const starters = DEPLOYABLE_HERO_IDS.filter(id => heroes[id].unlocked).slice(0, 5);
-    return { schema: 1, coins: 0, heroes, lineup: Array.from({ length: 5 }, (_, index) => starters[index] ?? null) };
+    return {
+        schema: 1,
+        coins: 0,
+        heroes,
+        lineup: Array.from({ length: MAX_LINEUP_SLOTS }, (_, index) => starters[index] ?? null),
+        lineupUnlocks: [false, false],
+    };
 }
 function validCount(n: unknown): n is number { return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0; }
 function validate(data: HeroProfile): boolean {
@@ -69,26 +79,59 @@ function validate(data: HeroProfile): boolean {
         const h = data.heroes?.[id];
         return h && validCount(h.level) && h.level >= 1 && h.level <= GameTables.current.maxHeroLevel &&
             validCount(h.shards) && typeof h.unlocked === 'boolean';
-    }) && Array.isArray(data.lineup) && data.lineup.length === 5 &&
+    }) && Array.isArray(data.lineup) && data.lineup.length >= 5 && data.lineup.length <= MAX_LINEUP_SLOTS &&
         data.lineup.every(id => id === null || HERO_IDS.includes(id)) &&
-        new Set(data.lineup.filter(Boolean)).size === data.lineup.filter(Boolean).length;
+        new Set(data.lineup.filter(Boolean)).size === data.lineup.filter(Boolean).length &&
+        (!data.lineupUnlocks || (Array.isArray(data.lineupUnlocks) && data.lineupUnlocks.length === 2 &&
+            data.lineupUnlocks.every(value => typeof value === 'boolean')));
 }
 /** Cloud-backed progression cache. UI reads snapshots; mutations await the server adapter. */
 export class HeroProgressStore {
     private value: HeroProfile = defaults();
     private remote?: HeroRemoteActions;
+    private lineupStorageKey?: string;
     private unlockAll = false;
     private changes = new Set<() => void>();
     subscribe(changed: () => void): () => void { this.changes.add(changed); return () => { this.changes.delete(changed); }; }
     configureRemote(actions: HeroRemoteActions): void { this.remote = actions; }
+    configureLineupStorage(key: string): void {
+        this.lineupStorageKey = key;
+        this.value.lineupUnlocks = this.readLineupUnlocks();
+    }
     applyCloud(profile: HeroProfile): void {
-        if (!validate(profile)) throw new Error('Invalid cloud hero profile');
-        this.value = JSON.parse(JSON.stringify(profile)) as HeroProfile;
+        const normalized = JSON.parse(JSON.stringify(profile)) as HeroProfile;
+        while (normalized.lineup.length < MAX_LINEUP_SLOTS) normalized.lineup.push(null);
+        normalized.lineupUnlocks = this.lineupStorageKey
+            ? this.readLineupUnlocks()
+            : normalized.lineupUnlocks ?? [false, false];
+        if (!validate(normalized)) throw new Error('Invalid cloud hero profile');
+        this.value = normalized;
         this.emit();
     }
     snapshot(): HeroProfile { return JSON.parse(JSON.stringify(this.value)); }
     level(id: HeroId): number { return this.value.heroes[id]?.level ?? 1; }
     isUnlocked(id: HeroId): boolean { return !!this.value.heroes[id]?.unlocked; }
+    isLineupSlotUnlocked(index: number): boolean {
+        if (!Number.isInteger(index) || index < 0 || index >= MAX_LINEUP_SLOTS) return false;
+        return index < DEFAULT_UNLOCKED_LINEUP_SLOTS || !!this.value.lineupUnlocks?.[index - DEFAULT_UNLOCKED_LINEUP_SLOTS];
+    }
+    get unlockedLineupSlotCount(): number {
+        return DEFAULT_UNLOCKED_LINEUP_SLOTS + (this.value.lineupUnlocks ?? []).filter(Boolean).length;
+    }
+    unlockLineupSlot(index: number): ProgressResult {
+        const extraIndex = index - DEFAULT_UNLOCKED_LINEUP_SLOTS;
+        if (extraIndex < 0 || extraIndex > 1) return { ok: false, message: '无效的上阵位置' };
+        if (this.value.lineupUnlocks?.[extraIndex]) return { ok: true, message: '该上阵位已经解锁' };
+        const unlocks: [boolean, boolean] = [
+            !!this.value.lineupUnlocks?.[0],
+            !!this.value.lineupUnlocks?.[1],
+        ];
+        unlocks[extraIndex] = true;
+        this.value.lineupUnlocks = unlocks;
+        this.persistLineupUnlocks(unlocks);
+        this.emit();
+        return { ok: true, message: `已永久解锁 ${index + 1} 号上阵位` };
+    }
     unlockAllForTesting(): ProgressResult { return this.setUnlockAllForTesting(true); }
     restoreConfiguredUnlocks(): ProgressResult { return this.setUnlockAllForTesting(false); }
     private setUnlockAllForTesting(enabled: boolean): ProgressResult {
@@ -128,8 +171,8 @@ export class HeroProgressStore {
         if (!HERO_IDS.includes(id)) return { ok: false, message: '未知英雄' };
         if (!next.heroes[id].unlocked) return { ok: false, message: '该英雄尚未解锁' };
         if (next.lineup.includes(id)) return { ok: false, message: '该英雄已上场' };
-        const index = next.lineup.indexOf(null);
-        if (index < 0) return { ok: false, message: '阵容已满，最多上场五名英雄' };
+        const index = next.lineup.findIndex((value, slot) => value === null && this.isLineupSlotUnlocked(slot));
+        if (index < 0) return { ok: false, message: `阵容已满，最多上场${this.unlockedLineupSlotCount}名英雄` };
         next.lineup[index] = id;
         if (this.remote) {
             try { await this.remote.saveLineup(next.lineup); }
@@ -139,7 +182,8 @@ export class HeroProgressStore {
     }
     async place(id: HeroId, index: number): Promise<ProgressResult> {
         if (!HERO_IDS.includes(id)) return { ok: false, message: '未知英雄' };
-        if (!Number.isInteger(index) || index < 0 || index >= 5) return { ok: false, message: '无效的阵容位置' };
+        if (!Number.isInteger(index) || index < 0 || index >= MAX_LINEUP_SLOTS) return { ok: false, message: '无效的阵容位置' };
+        if (!this.isLineupSlotUnlocked(index)) return { ok: false, message: `${index + 1} 号上阵位尚未解锁` };
         if (!this.value.heroes[id].unlocked) return { ok: false, message: '该英雄尚未解锁' };
         const next = this.snapshot();
         const source = next.lineup.indexOf(id);
@@ -163,6 +207,25 @@ export class HeroProgressStore {
             catch (error) { return { ok: false, message: `阵容保存失败：${String(error)}` }; }
         }
         return this.commit(next, `${HEROES[id].name} 已下阵`);
+    }
+
+    private readLineupUnlocks(): [boolean, boolean] {
+        if (!this.lineupStorageKey) return [false, false];
+        try {
+            const value = JSON.parse(sys.localStorage.getItem(this.lineupStorageKey) ?? '[]') as unknown;
+            return Array.isArray(value) ? [value[0] === true, value[1] === true] : [false, false];
+        } catch {
+            return [false, false];
+        }
+    }
+
+    private persistLineupUnlocks(unlocks: readonly [boolean, boolean]): void {
+        if (!this.lineupStorageKey) return;
+        try {
+            sys.localStorage.setItem(this.lineupStorageKey, JSON.stringify(unlocks));
+        } catch (error) {
+            console.warn('[Heroes] failed to persist lineup unlocks', error);
+        }
     }
     async upgrade(id: HeroId): Promise<ProgressResult> {
         if (!HERO_IDS.includes(id)) return { ok: false, message: '未知英雄' };

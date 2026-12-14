@@ -125,19 +125,8 @@ export class RemoteContentPrewarm {
         label: string,
     ): Promise<void> {
         return new Promise((resolve, reject) => {
-            const requestedByUuid = new Map<string, string>();
-            for (const requestedPath of paths) {
-                const info = bundle.getInfoWithPath(requestedPath, type);
-                if (info?.uuid) requestedByUuid.set(info.uuid, requestedPath);
-            }
-            const started = Date.now();
-            bundle.preload([...paths], type, (finished, total, item) => {
-                const file = item.url || `${item.uuid}${item.ext}`;
-                const requestedPath = requestedByUuid.get(item.uuid) || '-';
-                console.info(`[RemotePrewarm] asset file complete: ${label} | ` +
-                    `progress=${finished}/${total} | asset=${requestedPath} | file=${file} | ` +
-                    `uuid=${item.uuid} | type=${item.isNative ? 'native' : 'import'} | ` +
-                    `elapsedMs=${Date.now() - started}`);
+            bundle.preload([...paths], type, (finished, total) => {
+                console.info(`[RemotePrewarm] asset file complete: ${label} | progress=${finished}/${total}`);
             }, error => error ? reject(error) : resolve());
         });
     }

@@ -14,15 +14,24 @@ export class BattleCardView extends Component {
         this.choose = click;
         this.node.on(Button.EventType.CLICK, click);
     }
-    render(id: HeroId, level: number, icon: SpriteFrame | null, enabled: boolean, frames: BattleCardFrames): void {
+    render(
+        id: HeroId,
+        level: number,
+        icon: SpriteFrame | null,
+        enabled: boolean,
+        frames: BattleCardFrames,
+        grayscale = false,
+    ): void {
         const ui = this.ui ?? (this.ui = new ViewNodes(this.node)), hero = heroStats(id, level);
         const frame = frames[heroCardTier(id)];
         if (frame) ui.at('hero_frame', Sprite).spriteFrame = frame;
         const sprite = ui.at('hero/hero_icon', Sprite); sprite.spriteFrame = icon; sprite.enabled = !!icon;
         const glyph = ui.at('hero/hero_icon/Fallback', Label); glyph.string = hero.name; glyph.node.active = !icon;
         ui.at('hero/amoutn_icon/amount', Label).string = "+" + String(hero.count);
-        ui.at('hero/action_point_icon/action_point', Label).string = String(hero.cost);
+        ui.at('hero/action_point', Label).string = String(hero.cost);
         this.getComponent(Button)!.interactable = enabled;
+        for (const sprite of this.node.getComponentsInChildren(Sprite))
+            sprite.grayscale = grayscale;
     }
     dispose(): void { if (this.choose && isValid(this.node, true)) this.node.off(Button.EventType.CLICK, this.choose); this.choose = undefined; }
     onDestroy(): void { this.dispose(); }

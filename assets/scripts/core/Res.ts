@@ -225,14 +225,10 @@ export class Res {
                         return Promise.resolve(cached);
                     }
                     return new Promise<T>((resolve, reject) => bundle.load(path, type,
-                        (finished, total, item) => {
+                        (finished, total) => {
                             progress?.(finished, total);
                             if (!remote) return;
-                            const file = item.url || `${item.uuid}${item.ext}`;
-                            console.info(`[Res] asset file complete: ${bundleName}/${path} | ` +
-                                `progress=${finished}/${total} | file=${file} | uuid=${item.uuid} | ` +
-                                `type=${item.isNative ? 'native' : 'import'} | ` +
-                                `elapsedMs=${Date.now() - requestStarted}`);
+                            console.info(`[Res] asset file complete: ${bundleName} | progress=${finished}/${total}`);
                         },
                         (error, asset) => {
                             if (error) {

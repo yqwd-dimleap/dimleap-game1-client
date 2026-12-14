@@ -1,4 +1,5 @@
-import { _decorator, Component, isValid, Node, UITransform, Vec3, sp } from 'cc';
+import { _decorator, Component, instantiate, isValid, Node, UITransform, Vec3, sp } from 'cc';
+import { DEFAULT_UNLOCKED_LINEUP_SLOTS, MAX_LINEUP_SLOTS } from '../../model/hero/HeroProgress';
 import type { HeroId } from '../../model/config/PrototypeConfig';
 
 interface ReplaceSlot {
@@ -35,14 +36,28 @@ export class HeroReplaceView extends Component {
         this.dispose();
         this.loadHero = loadHero;
         this.lineup = this.required('shangzhen_node');
-        this.slots = Array.from({ length: 5 }, (_, index) => {
+        const template = this.required('shangzhen_node/Lineup1');
+        this.slots = Array.from({ length: MAX_LINEUP_SLOTS }, (_, index) => {
             const number = index + 1;
-            const root = this.required(`shangzhen_node/Lineup${number}`);
+            let root = this.lineup.getChildByName(`Lineup${number}`);
+            if (!root) {
+                root = instantiate(template);
+                root.name = `Lineup${number}`;
+                this.lineup.addChild(root);
+                const column = index % 4;
+                const row = Math.floor(index / 4);
+                root.setPosition(-225 + column * 150, row === 0 ? 84 : -84);
+            }
+            // The authored prefab can contain copied slot children whose suffix
+            // still points at the source slot. Normalize before resolving spines.
+            this.renameSlotChildren(root, number);
+            root.active = index < DEFAULT_UNLOCKED_LINEUP_SLOTS;
             const highlight = root.getChildByName(`hightlight_${number}`)
                 ?? root.getChildByName('select_hightlight');
-            const hero = this.required(`shangzhen_node/Lineup${number}/hero_ani_${number}`).getComponent(sp.Skeleton)!;
-            const point = this.required(`shangzhen_node/Lineup${number}/point_ani_${number}`).getComponent(sp.Skeleton)!;
-            const replace = this.required(`shangzhen_node/Lineup${number}/replace_ani_${number}`).getComponent(sp.Skeleton)!;
+            const hero = root.getChildByName(`hero_ani_${number}`)?.getComponent(sp.Skeleton);
+            const point = root.getChildByName(`point_ani_${number}`)?.getComponent(sp.Skeleton);
+            const replace = root.getChildByName(`replace_ani_${number}`)?.getComponent(sp.Skeleton);
+            if (!hero || !point || !replace) throw new Error(`HeroReplace missing Lineup${number} skeleton`);
             point.setAnimation(0, 'animation', true);
             replace.setAnimation(0, 'animation', true);
             if (highlight) highlight.active = true;
@@ -58,7 +73,13 @@ export class HeroReplaceView extends Component {
         this.hide();
     }
 
-    show(id: HeroId, lineup: readonly (HeroId | null)[], pointer: Vec3, source: Vec3): void {
+    show(
+        id: HeroId,
+        lineup: readonly (HeroId | null)[],
+        available: readonly boolean[],
+        pointer: Vec3,
+        source: Vec3,
+    ): void {
         const request = ++this.request;
         this.selectedId = id;
         this.source.set(source);
@@ -70,13 +91,14 @@ export class HeroReplaceView extends Component {
         this.selectedHero.skeletonData = null;
         this.playDragArrow();
         this.slots.forEach((slot, index) => {
+            slot.root.active = index < available.length && available[index];
             if (slot.highlight) slot.highlight.active = true;
             slot.hero.skeletonData = null;
             slot.hero.node.active = false;
             slot.point.node.active = true;
             slot.replace.node.active = false;
             slot.point.setAnimation(0, 'animation', true);
-            this.loadSlotHero(slot, lineup[index], request);
+            if (slot.root.active) this.loadSlotHero(slot, lineup[index], request);
         });
         this.loadInto(this.selectedHero, id, SELECTED_HERO_SIZE, request);
         this.updatePointer(pointer);
@@ -137,8 +159,11 @@ export class HeroReplaceView extends Component {
             || Math.abs(local.y) > transform.height / 2 + LINEUP_HOVER_PADDING_Y) return -1;
         let best = -1, bestDistance = Number.POSITIVE_INFINITY;
         this.slots.forEach((slot, index) => {
+            if (!slot.root.activeInHierarchy) return;
             const dx = Math.abs(slot.root.worldPosition.x - pointer.x);
-            if (dx < bestDistance) { best = index; bestDistance = dx; }
+            const dy = Math.abs(slot.root.worldPosition.y - pointer.y);
+            const distance = dx * dx + dy * dy;
+            if (distance < bestDistance) { best = index; bestDistance = distance; }
         });
         return best;
     }
@@ -147,6 +172,7 @@ export class HeroReplaceView extends Component {
         if (index === this.hovered) return;
         this.hovered = index;
         this.slots.forEach((slot, slotIndex) => {
+            if (!slot.root.activeInHierarchy) return;
             const selected = slotIndex === index;
             if (slot.highlight) slot.highlight.active = true;
             slot.point.node.active = !selected;
@@ -241,6 +267,12 @@ export class HeroReplaceView extends Component {
         const node = this.node.getChildByPath(path);
         if (!node) throw new Error(`HeroReplace missing ${path}`);
         return node;
+    }
+
+    private renameSlotChildren(root: Node, number: number): void {
+        for (const child of root.children) {
+            child.name = child.name.replace(/_\d+$/, `_${number}`);
+        }
     }
 
     dispose(): void {

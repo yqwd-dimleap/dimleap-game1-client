@@ -1,6 +1,7 @@
 import { _decorator, Camera, Component, Graphics, instantiate, Node, Prefab } from 'cc';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
 import { Team } from '../../../model/config/PrototypeConfig';
+import { SelectedHeroCarouselView } from './SelectedHeroCarouselView';
 import { SlingshotView } from './SlingshotView';
 
 /** The world prefab owns its hierarchy; consumers use this component's interface. */
@@ -17,6 +18,10 @@ export class BattleWorldView extends Component {
     get effectsGraphics(): Graphics { return this.ui.at('BoardRoot/ZoneLayer/CombatEffects', Graphics); }
     get camera(): Camera { return this.ui.at('WorldCamera', Camera); }
     slingshot(team: Team): SlingshotView { return this.ui.at(`BoardRoot/ActorLayer/${team === 0 ? 'Blue' : 'Red'}SlingshotEx`, SlingshotView); }
+    get selectedHeroCarousel(): SelectedHeroCarouselView {
+        const node = this.ui.path('BoardRoot/ActorLayer/BlueSlingshotEx/OperatingArea');
+        return node.getComponent(SelectedHeroCarouselView) ?? node.addComponent(SelectedHeroCarouselView);
+    }
     get mountedMap(): Node | undefined { return this.mapNode; }
     installMap(prefab: Prefab): Node {
         this.mapNode?.destroy();

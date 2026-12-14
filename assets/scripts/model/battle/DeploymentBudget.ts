@@ -2,7 +2,7 @@ import { HeroId, HEROES, RULES, Team } from '../config/PrototypeConfig';
 
 /** Each side starts with its configured action points. Cards may be reused on later turns while points remain. */
 export class DeploymentBudget {
-    readonly maximum: readonly [number, number];
+    readonly maximum: [number, number];
     readonly remaining: number[];
     readonly used: HeroId[][] = [[], []];
     readonly lineups: (HeroId | null)[][];
@@ -14,7 +14,10 @@ export class DeploymentBudget {
         this.remaining = [this.maximum[0], this.maximum[1]];
         // The player lineup and AI difficulty pool are already the authority on what
         // each side may deploy. Initial unlock state must not remove advanced heroes.
-        this.lineups = [blue, red].map(lineup => lineup.slice(0, 5).map(id => id && HEROES[id] ? id : null));
+        this.lineups = [
+            blue.slice(0, 8).map(id => id && HEROES[id] ? id : null),
+            red.map(id => id && HEROES[id] ? id : null),
+        ];
     }
     canAfford(team: Team, hero: HeroId): boolean {
         return this.lineups[team].includes(hero) && !!HEROES[hero] && HEROES[hero].cost <= this.remaining[team];
@@ -28,6 +31,11 @@ export class DeploymentBudget {
     select(team: Team, hero: HeroId): boolean {
         if (!this.available(team).includes(hero)) return false;
         this.remaining[team] -= HEROES[hero].cost; this.used[team].push(hero); return true;
+    }
+    addPoints(team: Team, points: number): void {
+        const value = Math.max(0, Math.floor(points));
+        this.maximum[team] += value;
+        this.remaining[team] += value;
     }
     get complete(): boolean { return !this.available(0).length && !this.available(1).length; }
     next(after: Team): Team | null {

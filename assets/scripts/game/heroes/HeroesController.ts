@@ -67,6 +67,7 @@ export class HeroesController extends Component {
                 ]);
                 return { select, detail, levelUp };
             },
+            showRewardedAd: () => GameApp.instance.showRewardedAd(),
         }, modals);
         panel.setVisualAssets(presentation.icons, presentation.cardArt);
         const heroGMButton = this.node.getChildByName('btn_hero_gm')?.getComponent(Button);

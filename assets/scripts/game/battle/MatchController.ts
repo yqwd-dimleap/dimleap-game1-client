@@ -44,12 +44,11 @@ import { SceneFlow } from '../SceneFlow';
 import { canUseRewardedAd } from '../../sdk/Platform';
 import { GravityManager } from '../../sdk/GravityManager';
 import { loadPlayerAvatars } from '../../ui/common/PlayerUIAssets';
-import { HeroCardFrameIndex, loadHeroCardFrame } from '../../ui/heroes/HeroCardFrame';
 import { StartupTrace } from '../../core/StartupTrace';
 import { BattleTuningStore, currentTuning } from '../../model/battle/BattleTuning';
 import { DeploymentBudget } from '../../model/battle/DeploymentBudget';
 import { STARTER_LINEUP } from '../../model/hero/HeroProgress';
-import { BattleHandPanel } from './presentation/BattleHandPanel';
+import { BattleHandPanel, type DraftRewardKind } from './presentation/BattleHandPanel';
 import type { BattleCardFrames } from './presentation/BattleCardView';
 import { BattleMapView } from './presentation/BattleMapView';
 import { TroopAssets } from './presentation/TroopAssets';
@@ -81,6 +80,7 @@ export class MatchController extends Component {
         botPlan: (available, usedHeroes) => this.botPlan(available, usedHeroes), label: (key, value) => this.label(key, value), refreshHud: () => this.refreshHud(),
         cancelInput: () => this.throwInput?.cancel(), blocked: () => this.paused || this.gmVisible,
         introReady: () => this.hud.introReady,
+        clockPaused: () => this.session.cardSelectionAdPending,
         launch: (token, shot) => {
             this.tutorialGuide?.hideShootGuide();
             AudioService.play('slingRelease', .7, 90);
@@ -286,16 +286,17 @@ export class MatchController extends Component {
             void MatchOverlayHandoff.dismissAfterSceneRender();
             // Defer battle input until both real assets and the transition animation are ready.
             void matchAnimation.then(data => { if (isValid(this.matching, true)) this.matching!.animate(data); }).catch(() => { });
-            let handPrefab: Prefab, cardPrefab: Prefab, vsPrefab: Prefab, arrowPrefab: Prefab;
+            let handPrefab: Prefab, cardPrefab: Prefab, heroBasePrefab: Prefab, vsPrefab: Prefab, arrowPrefab: Prefab;
             let pausePrefab: Prefab, roundSettlementPrefab: Prefab, settlementPrefab: Prefab;
             let blueLine: SpriteFrame, redLine: SpriteFrame;
             let settlementData: sp.SkeletonData, victoryArt: SpriteFrame, failureArt: SpriteFrame;
-            [this.tokenPrefab, this.unitPrefab, handPrefab, cardPrefab, vsPrefab, arrowPrefab, blueLine, redLine,
+            [this.tokenPrefab, this.unitPrefab, handPrefab, cardPrefab, heroBasePrefab, vsPrefab, arrowPrefab, blueLine, redLine,
                 pausePrefab, roundSettlementPrefab, settlementPrefab, settlementData, victoryArt, failureArt] = await Promise.all([
                     resources.load(BUNDLES.battleRuntime, 'prefabs/HeroToken', Prefab, undefined, 'critical'),
                     resources.load(BUNDLES.battleRuntime, 'prefabs/Unit', Prefab, undefined, 'critical'),
                     resources.load(BUNDLES.battleRuntime, 'prefabs/BattleHand', Prefab, undefined, 'normal'),
                     resources.load(BUNDLES.battleRuntime, 'prefabs/BattleCard', Prefab, undefined, 'normal'),
+                    resources.load(BUNDLES.battleRuntime, 'prefabs/HeroBase', Prefab, undefined, 'normal'),
                     resources.load(BUNDLES.battleRuntime, 'prefabs/VSView', Prefab, undefined, 'normal'),
                     resources.load(BUNDLES.battleRuntime, 'prefabs/ArrowProjectile', Prefab, undefined, 'normal'),
                     resources.load(BUNDLES.battleRuntime, 'textures/ui/blue_line/spriteFrame', SpriteFrame, undefined, 'normal'),
@@ -338,8 +339,9 @@ export class MatchController extends Component {
             await Promise.all([this.troopAssets.load(resources, HERO_IDS), ...lineup.map(async id => {
                 if (HERO_ICON_PATHS[id]) icons[id] = await resources.load(BUNDLES.heroes, HERO_ICON_PATHS[id]!, SpriteFrame, undefined, 'normal');
             })]);
-            const frameIndices: readonly HeroCardFrameIndex[] = [1, 2, 3];
-            const loadedFrames = await Promise.all(frameIndices.map(frame => loadHeroCardFrame(resources, frame)));
+            const loadedFrames = await Promise.all(([1, 2, 3] as const).map(frame =>
+                resources.load(BUNDLES.battleRuntime, `textures/card/card_${frame}/spriteFrame`,
+                    SpriteFrame, undefined, 'normal')));
             if (!isValid(this, true) || this.leaving) return;
             const cardFrames: BattleCardFrames = { 1: loadedFrames[0], 2: loadedFrames[1], 3: loadedFrames[2] };
             this.world.slingshot(0).bind(this.troopAssets.launchers[0]);
@@ -348,11 +350,20 @@ export class MatchController extends Component {
             this.deploymentFx = new DeploymentEffects(this.world.effects, this.troopAssets);
             this.hud.initialize(match, () => { void this.openBattlePause(); },
                 winner => this.forceRoundWinner(winner), !tutorialBattle);
+            this.world.selectedHeroCarousel.initialize(
+                heroBasePrefab,
+                icons,
+                index => this.switchSelectedCard(index),
+            );
             const hud = this.hud.node;
             const handRoot = instantiate(handPrefab); this.setUILayer(handRoot); hud.addChild(handRoot);
             this.hand = handRoot.getComponent(BattleHandPanel) ?? undefined;
             if (!this.hand) throw new Error('BattleHand requires BattleHandPanel');
-            this.hand.initialize(hero => this.selectHero(hero), cardPrefab, icons, cardFrames);
+            this.hand.initialize({
+                selectCandidate: hero => this.deploymentFlow.selectCardCandidate(hero),
+                watchRewarded: (action, cardIndex) => this.watchDraftReward(action, cardIndex),
+                startBattle: () => this.finishCardSelection(),
+            }, cardPrefab, icons, cardFrames);
             // refreshHud owns visibility; keep the authored panel hidden during VS and round intros.
             handRoot.active = false;
             // Presentation overlays are created before the hand for parallel loading, then
@@ -422,6 +433,8 @@ export class MatchController extends Component {
                     aim: (dx: number, dy: number) => this.aim(dx, dy), clearAim: () => this.clearAim(),
                     shoot: (dx: number, dy: number) => this.release(dx, dy),
                     select: (hero: HeroId) => this.selectHero(hero),
+                    selectCandidate: (hero: HeroId) => this.deploymentFlow.selectCardCandidate(hero),
+                    startCardBattle: () => this.finishCardSelection(),
                     expireTurn: () => { this.session.turnRemaining = 0; },
                     forceWin: (team: Team) => this.forceRoundWinner(team),
                     returnHome: () => { void this.returnHome(); },
@@ -519,6 +532,7 @@ export class MatchController extends Component {
             this.series.reset(tutorialBattle ? 0 : Math.random() < .5 ? 0 : 1);
             this.seriesFinalized = false;
             this.session.playerTimeouts = 0;
+            this.session.draftCardUnlocks = [true, true, false, false, false, false];
         }
         const startingTeam = this.series.startingTeam;
         this.revision++; this.throwInput?.cancel(); this.camera?.frame('overview', 0);
@@ -548,6 +562,12 @@ export class MatchController extends Component {
         const actionPoints = this.enemyAI.action_point;
         this.session.budget = new DeploymentBudget(lineup, redLineup, [actionPoints, actionPoints]);
         this.session.hand = []; this.session.enemyHand = [];
+        this.session.draftCards = Array.from({ length: 6 }, () => null);
+        this.session.draftCandidates = [];
+        this.session.activeCardIndex = 0;
+        this.session.cardSelectionAdPending = false;
+        this.session.cardSelectionPointsClaimed = false;
+        this.session.blueDraftCostsCommitted = false;
         this.session.mode = mode; this.session.turn = startingTeam; this.session.phase = 'overview'; this.session.timer = 0;
         AudioService.stopMusic();
         AudioService.play('roundStart', .68, 0);
@@ -557,7 +577,10 @@ export class MatchController extends Component {
         if (this.mapView && !this.initialMapReady) this.session.zones = this.mapView.layout(this.board);
         this.initialMapReady = false;
         this.hud.setSeriesLives(this.series.lives);
-        this.hud.showRound(this.series.currentRound, startingTeam);
+        // Introduce the round before drafting, then present the starting side only
+        // after the player commits the draft and the normal battle flow resumes.
+        this.hud.showRound(this.series.currentRound, startingTeam, false);
+        this.world.selectedHeroCarousel.setSelectedCards([], 0, false);
         this.refreshHud();
         this.syncVisualSpeed();
     }
@@ -673,6 +696,37 @@ export class MatchController extends Component {
     }
 
     private availableCards(): HeroId[] { return this.deploymentFlow.availableCards(); }
+    private switchSelectedCard(index: number): void {
+        this.deploymentFlow.selectHandIndex(index);
+        this.refreshHud();
+    }
+    private finishCardSelection(): void {
+        if (this.session.cardSelectionAdPending) return;
+        if (this.deploymentFlow.finishCardSelection()) {
+            if (GameApp.instance.isTutorialBattle && this.session.turn === 0) this.beginTutorialShoot();
+            this.refreshHud();
+        }
+    }
+    private async watchDraftReward(action: DraftRewardKind, cardIndex?: number): Promise<boolean> {
+        if (this.session.phase !== 'card-selection' || this.session.cardSelectionAdPending) return false;
+        this.session.cardSelectionAdPending = true;
+        this.refreshHud();
+        try {
+            const completed = await GameApp.instance.showRewardedAd();
+            if (completed && this.session.phase === 'card-selection') {
+                if (action === 'points') {
+                    this.deploymentFlow.addCardSelectionPoints(4);
+                    this.session.cardSelectionPointsClaimed = true;
+                }
+                else if (action === 'reroll') this.deploymentFlow.rerollCardCandidates();
+                else if (cardIndex !== undefined) this.deploymentFlow.unlockCardSelectionSlot(cardIndex);
+            }
+            return completed;
+        } finally {
+            this.session.cardSelectionAdPending = false;
+            this.refreshHud();
+        }
+    }
     private selectHero(hero: HeroId): void {
         const selecting = this.session.phase === 'selecting';
         this.lastDrawSoundPoint = undefined;
@@ -1057,17 +1111,30 @@ export class MatchController extends Component {
     private refreshScore(): void { }
 
     private refreshHud(): void {
-        const deploying = ['overview', 'selecting', 'framing', 'ready', 'settling', 'ai'].includes(this.session.phase);
-        const selecting = this.session.turn === 0 && this.session.phase === 'selecting';
-        this.hud.turn(this.session.turn, deploying);
-        if (this.session.turn === 0 &&
-            (this.session.phase === 'selecting' || this.session.phase === 'framing' || this.session.phase === 'ready')) {
+        const deploying = ['selecting', 'framing', 'ready', 'settling', 'ai'].includes(this.session.phase);
+        const drafting = this.session.phase === 'card-selection';
+        this.hud.turn(this.session.turn, deploying && !drafting);
+        if (drafting || (this.session.turn === 0 &&
+            (this.session.phase === 'selecting' || this.session.phase === 'framing' || this.session.phase === 'ready'))) {
             this.hud.countdown(this.session.turn, this.session.turnRemaining, TURN_DURATION_SECONDS);
         } else {
             this.hud.hideCountdown();
         }
-        this.hand?.refresh(this.session.hand, this.levels, this.session.budget.remaining[0], this.session.budget.maximum[0],
-            selecting, selecting);
+        if (drafting) {
+            this.hand?.refreshDraft(this.session.draftCandidates, this.session.draftCards,
+                this.session.draftCardUnlocks, this.levels, this.session.budget.remaining[0],
+                this.session.budget.maximum[0], this.session.budget.remaining[0],
+                this.session.cardSelectionAdPending, this.session.cardSelectionPointsClaimed);
+        } else {
+            this.hand?.hide();
+        }
+        const showSelectedCards = !drafting && this.session.turn === 0 &&
+            this.session.phase === 'ready';
+        this.world.selectedHeroCarousel.setSelectedCards(
+            this.session.hand,
+            this.session.activeCardIndex,
+            showSelectedCards,
+        );
     }
     private handlePlayerTimeout(): boolean {
         this.session.playerTimeouts++;
@@ -1096,6 +1163,10 @@ export class MatchController extends Component {
     getSnapshot(): object {
         return {
             matchStage: this.matchStage, hand: this.session.hand, enemyHand: this.session.enemyHand, revision: this.revision,
+            draftCandidates: this.session.draftCandidates, draftCards: this.session.draftCards,
+            draftCardUnlocks: this.session.draftCardUnlocks, activeCardIndex: this.session.activeCardIndex,
+            cardSelectionAdPending: this.session.cardSelectionAdPending,
+            cardSelectionPointsClaimed: this.session.cardSelectionPointsClaimed,
             mode: this.session.mode, phase: this.session.phase, turn: this.session.turn, selected: this.session.selected,
             series: { round: this.series.currentRound, startingTeam: this.series.startingTeam, score: this.series.score, lives: this.series.lives, complete: this.series.complete, winner: this.series.winner },
             used: this.session.budget.used.map(h => h.slice()), actionPoints: this.session.budget.remaining.slice(),

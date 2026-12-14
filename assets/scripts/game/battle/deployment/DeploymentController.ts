@@ -30,6 +30,7 @@ export interface DeploymentPorts {
     showCannotTurn(team: Team): void;
     hideCannotTurn(): void;
     introReady(): boolean;
+    clockPaused(): boolean;
     shotSettled(bonuses: readonly [number, number]): void;
     turnCountdown(team: Team, remaining: number, total: number): void;
     hideTurnCountdown(): void;
@@ -45,7 +46,7 @@ export class DeploymentController {
         if (this.updateTurnClock(dt)) return true;
         if (this.state.phase === 'overview') {
             this.state.timer += dt;
-            if (this.ports.introReady()) this.ports.prepareTurn();
+            if (this.ports.introReady()) this.prepareCardSelection();
         } else if (this.state.phase === 'framing' && !this.ports.cameraMoving() && !this.state.pending?.baseAppearing) {
             this.state.phase = this.state.mode === 'battle' && this.state.turn === 1 ? 'ai' : 'ready';
             this.state.timer = 0; this.ports.refreshHud();
@@ -53,7 +54,7 @@ export class DeploymentController {
             this.state.timer += dt;
             if (this.ports.introReady()) {
                 this.ports.hideCannotTurn();
-                const next = this.state.budget.next(this.state.turn);
+                const next = this.nextPlayableTeam();
                 if (next === null) { this.endDeployment(); return true; }
                 this.state.turn = next;
                 this.prepareTurn();
@@ -104,16 +105,21 @@ export class DeploymentController {
         }
         this.ports.turnCountdown(this.state.turn, this.state.turnRemaining, TURN_DURATION_SECONDS);
         if (!this.ports.introReady()) return false;
+        if (this.ports.clockPaused()) return false;
         this.state.turnRemaining = Math.max(0, this.state.turnRemaining - dt);
         this.ports.turnCountdown(this.state.turn, this.state.turnRemaining, TURN_DURATION_SECONDS);
         if (this.state.turnRemaining > 0) return false;
         return this.handleTurnTimeout();
     }
     private isTimedTurnPhase(): boolean {
-        return this.state.turn === 0 &&
-            (this.state.phase === 'selecting' || this.state.phase === 'framing' || this.state.phase === 'ready');
+        return this.state.phase === 'card-selection' ||
+            (this.state.turn === 0 && (this.state.phase === 'selecting' || this.state.phase === 'framing' || this.state.phase === 'ready'));
     }
     private handleTurnTimeout(): boolean {
+        if (this.state.phase === 'card-selection') {
+            this.finishCardSelection();
+            return false;
+        }
         // Only Blue has a turn timeout. Red is AI-driven and never enters this path.
         if (this.state.turn !== 0) return false;
         this.ports.cancelInput(); this.ports.clearAim();
@@ -138,7 +144,7 @@ export class DeploymentController {
         this.discardPending();
         this.ports.clearAim(); this.ports.hideCannotTurn();
         this.state.selected = null; this.state.lastBotPlan = null;
-        this.state.quiet = 0; this.state.timer = 0; this.state.turnRemaining = TURN_DURATION_SECONDS;
+        this.state.quiet = 0; this.state.timer = 0;
         if (this.state.mode === 'lab' && this.state.tokens.length >= RULES.labTokenLimit) {
             this.state.phase = 'result'; this.ports.label('status', '试验场已满，点击重置继续'); this.ports.refreshHud(); return;
         }
@@ -157,10 +163,21 @@ export class DeploymentController {
             this.ports.frame(aimStage(this.state.turn)); this.state.phase = 'framing';
             this.ports.label('status', `敌方选卡：${HEROES[plan.hero].name} · 发射后消耗 ${HEROES[plan.hero].cost} 点`);
             this.state.lastBotPlan = plan;
+        } else if (this.state.mode === 'battle') {
+            this.state.turnRemaining = TURN_DURATION_SECONDS;
+            if (!this.state.hand.length) { this.cannotTurn(); return; }
+            this.state.activeCardIndex = 0;
+            const hero = this.state.hand[this.state.activeCardIndex];
+            this.state.selected = hero;
+            this.state.pending = this.ports.spawnToken(this.state.turn, hero, this.ports.spawnPoint(), false);
+            this.ports.frame(aimStage(this.state.turn)); this.state.phase = 'ready';
+            this.ports.label('status', `${HEROES[hero].name} 已上弹弓 · 本局选牌已扣除 ${HEROES[hero].cost} 点`);
+            this.ports.label('guide', '拖动弹弓中的英雄底座瞄准，左右滑动已选卡牌列表可切换英雄');
         } else {
+            this.state.turnRemaining = TURN_DURATION_SECONDS;
             const hand = drawBattleHand(available,
-                this.state.mode === 'battle' ? this.state.budget.remaining[this.state.turn] : undefined);
-            if (this.state.mode === 'battle' && !this.state.budget.canAffordAny(this.state.turn, hand)) {
+                undefined);
+            if (!this.state.budget.canAffordAny(this.state.turn, hand)) {
                 this.cannotTurn();
                 return;
             }
@@ -171,14 +188,104 @@ export class DeploymentController {
         }
         this.ports.refreshHud();
     }
-    private cannotTurn(): void {
+    prepareCardSelection(): void {
+        this.discardPending();
+        this.ports.clearAim(); this.ports.hideCannotTurn();
         this.state.hand = [];
+        this.state.enemyHand = [];
+        this.state.draftCards = Array.from({ length: 6 }, () => null);
+        this.state.selected = null;
+        this.state.lastBotPlan = null;
+        this.state.activeCardIndex = 0;
+        this.state.timer = 0;
+        this.state.quiet = 0;
+        this.state.blueDraftCostsCommitted = false;
+        this.state.cardSelectionPointsClaimed = false;
+        this.state.turnRemaining = TURN_DURATION_SECONDS;
+        this.state.draftCandidates = this.drawCandidates();
+        this.state.phase = 'card-selection';
+        this.ports.frame('overview');
+        this.ports.label('status', '每局选牌 · 从随机出现的三名英雄中选择本局出战卡牌');
+        this.ports.label('guide', '点击英雄卡加入已选列表；看完广告可刷新候选、增加行动点或解锁额外卡位');
+        this.ports.refreshHud();
+    }
+    selectCardCandidate(hero: HeroId): void {
+        if (this.state.phase !== 'card-selection' || this.ports.blocked() || this.state.cardSelectionAdPending) return;
+        const slot = this.state.draftCards.findIndex((card, index) => !card && this.state.draftCardUnlocks[index]);
+        if (this.state.draftCandidates.includes(hero) && !this.state.draftCards.includes(hero) && slot >= 0 &&
+            this.state.budget.select(0, hero)) {
+            this.state.draftCards[slot] = hero;
+            this.ports.refreshHud();
+        }
+    }
+    rerollCardCandidates(): void {
+        if (this.state.phase !== 'card-selection') return;
+        this.state.draftCandidates = this.drawCandidates();
+        this.ports.refreshHud();
+    }
+    addCardSelectionPoints(points = 4): void {
+        if (this.state.phase !== 'card-selection') return;
+        this.state.budget.addPoints(0, points);
+        this.ports.refreshHud();
+    }
+    unlockCardSelectionSlot(index: number): boolean {
+        if (this.state.phase !== 'card-selection' || index < 2 || index >= 6 || this.state.draftCardUnlocks[index]) return false;
+        this.state.draftCardUnlocks[index] = true;
+        this.ports.refreshHud();
+        return true;
+    }
+    finishCardSelection(): boolean {
+        if (this.state.phase !== 'card-selection') return false;
+        let selectedCount = this.state.draftCards.filter(Boolean).length;
+        if (!selectedCount) {
+            for (const [index, unlocked] of this.state.draftCardUnlocks.entries()) {
+                if (!unlocked || !this.state.draftCandidates.length || selectedCount >= 2) continue;
+                while (this.state.draftCandidates.length) {
+                    const hero = this.state.draftCandidates.shift()!;
+                    if (!this.state.budget.select(0, hero)) continue;
+                    this.state.draftCards[index] = hero;
+                    selectedCount++;
+                    break;
+                }
+            }
+        }
+        this.state.hand = this.state.draftCards.filter((id): id is HeroId => !!id);
+        if (!this.state.hand.length) {
+            this.cannotTurn();
+            return false;
+        }
+        this.state.blueDraftCostsCommitted = true;
+        this.state.draftCandidates = [];
+        this.ports.clearAim();
+        this.prepareTurn();
+        return true;
+    }
+    selectHandIndex(index: number): void {
+        if (this.state.turn !== 0 || this.state.phase !== 'ready' ||
+            !Number.isInteger(index) || index < 0 || index >= this.state.hand.length) return;
+        const hero = this.state.hand[index];
+        if (!this.playerDraftCostsPaid() && !this.state.budget.canAfford(0, hero)) return;
+        this.discardPending();
+        this.ports.clearAim();
+        this.state.activeCardIndex = index;
+        this.state.selected = hero;
+        this.state.pending = this.ports.spawnToken(0, hero, this.ports.spawnPoint(), false);
+        this.ports.frame(aimStage(0)); this.state.timer = 0;
+        this.ports.label('status', `${HEROES[hero].name} 已切换到弹弓`);
+        this.ports.refreshHud();
+    }
+    private cannotTurn(): void {
+        if (this.state.mode !== 'battle') this.state.hand = [];
         this.state.phase = 'cannot-turn';
         this.ports.showCannotTurn(this.state.turn);
         this.ports.refreshHud();
     }
     availableCards(): HeroId[] {
-        return this.state.mode === 'battle' ? this.state.budget.available(this.state.turn) : this.state.budget.lineups[0].filter((h): h is HeroId => !!h);
+        if (this.state.mode !== 'battle') {
+            return this.state.budget.lineups[0].filter((h): h is HeroId => !!h);
+        }
+        if (this.playerDraftCostsPaid()) return this.state.hand.slice();
+        return this.state.budget.available(this.state.turn);
     }
     selectHero(hero: HeroId): void {
         if (this.state.phase !== 'selecting' || this.ports.blocked() || !this.availableCards().includes(hero) || (this.state.mode === 'battle' && !this.state.hand.includes(hero))) return;
@@ -188,6 +295,29 @@ export class DeploymentController {
         this.ports.label('status', `${HEROES[hero].name} 已就位${this.state.mode === 'battle' ? ` · 发射后消耗 ${HEROES[hero].cost} 点行动值` : ''}`);
         this.ports.label('guide', '按住弹弓中的文字 Token，向后拖拽并松手发射'); this.ports.refreshHud();
     }
+    private drawCandidates(): HeroId[] {
+        const selected = new Set(this.state.draftCards.filter((hero): hero is HeroId => !!hero));
+        const available = this.state.budget.lineups[0]
+            .filter((hero): hero is HeroId => !!hero && !selected.has(hero));
+        if (!available.length) return [];
+        return drawBattleHand(available);
+    }
+    private playerDraftCostsPaid(): boolean {
+        return this.state.mode === 'battle' && this.state.turn === 0 &&
+            this.state.blueDraftCostsCommitted;
+    }
+    private nextPlayableTeam(): Team | null {
+        if (this.state.mode !== 'battle') return this.state.budget.next(this.state.turn);
+        const opponent: Team = this.state.turn === 0 ? 1 : 0;
+        if (this.canPlayBattleTurn(opponent)) return opponent;
+        if (this.canPlayBattleTurn(this.state.turn)) return this.state.turn;
+        return null;
+    }
+    private canPlayBattleTurn(team: Team): boolean {
+        return team === 0
+            ? this.state.hand.length > 0
+            : this.state.budget.available(1).length > 0;
+    }
     endDeployment(): void {
         this.ports.hideCannotTurn();
         this.state.phase = 'transition'; this.state.timer = 0;
@@ -196,12 +326,17 @@ export class DeploymentController {
     fire(shot: Shot): void {
         if (!this.state.pending) return;
         const token = this.state.pending; this.state.pending = null;
-        // Selecting only mounts a preview token. Commit the action-point cost at
-        // the first irreversible gameplay action so cancellation and turn timeout
-        // never consume points for a hero that was not launched.
-        if (this.state.mode === 'battle' && !this.state.budget.select(this.state.turn, token.hero)) {
+        // Blue pays when a card enters the per-round draft. Red commits when it
+        // launches, preserving the AI's existing action-point budget semantics.
+        if (this.state.mode === 'battle' && !this.playerDraftCostsPaid() &&
+            !this.state.budget.select(this.state.turn, token.hero)) {
             this.state.pending = token;
             throw new Error(`Cannot spend action points for launched hero: ${token.hero}`);
+        }
+        if (this.playerDraftCostsPaid()) {
+            const index = this.state.hand.indexOf(token.hero);
+            if (index >= 0) this.state.hand.splice(index, 1);
+            this.state.activeCardIndex = 0;
         }
         this.resting.clear();
         // Release immediately places the base below the environment; physics ingress is independent.

@@ -6,7 +6,7 @@ import type { Shot } from '../../model/battle/ThrowMath';
 import type { CombatObstacle } from '../../model/battle/CombatCollision';
 import type { TokenBody } from './physics/TokenBody';
 
-export type BattlePhase = 'loading' | 'building' | 'overview' | 'selecting' | 'framing' | 'ready' | 'settling' | 'ai' | 'cannot-turn' | 'transition' | 'combat' | 'finishing' | 'result';
+export type BattlePhase = 'loading' | 'building' | 'overview' | 'card-selection' | 'selecting' | 'framing' | 'ready' | 'settling' | 'ai' | 'cannot-turn' | 'transition' | 'combat' | 'finishing' | 'result';
 export type BattleMode = 'lab' | 'battle';
 export const TURN_DURATION_SECONDS = 30;
 export const MAX_PLAYER_TIMEOUTS = 3;
@@ -23,6 +23,13 @@ export class BattleSession {
     selected: HeroId | null = null;
     hand: HeroId[] = [];
     enemyHand: HeroId[] = [];
+    draftCandidates: HeroId[] = [];
+    draftCards: (HeroId | null)[] = Array.from({ length: 6 }, () => null);
+    draftCardUnlocks: boolean[] = [true, true, false, false, false, false];
+    activeCardIndex = 0;
+    cardSelectionAdPending = false;
+    cardSelectionPointsClaimed = false;
+    blueDraftCostsCommitted = false;
     budget = new DeploymentBudget(STARTER_LINEUP, STARTER_LINEUP);
     timer = 0;
     quiet = 0;
