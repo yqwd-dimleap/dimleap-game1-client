@@ -34,11 +34,12 @@ bounds:2,2,136,240
 offsets:167,106,500,510
 rotate:90
 qfjs_jn_bz_17
-bounds:1671,249,130,218
+bounds:244,8,130,218
 offsets:171,128,500,510
 rotate:90
 qfjs_jn_bz_19
 bounds:1926,431,84,202
 offsets:212,144,500,510
 zha
-bounds:244,51,122,87
+bounds:1671,162,217,264
+rotate:90

@@ -1,5 +1,6 @@
 import { arenaEdges, clamp, Point, RULES, Team } from '../config/PrototypeConfig';
-import type { CombatObstacle } from './CombatCollision';
+import type { CombatObstacle, CombatObstacleBox, CombatObstaclePolygon } from './CombatCollision';
+import { pointObstaclePolygonDistanceSq } from './CombatCollision';
 
 export interface Shot { vx: number; vy: number; power: number }
 export function shotFromDrag(dx: number, dy: number, team: number, maxDrag = RULES.maxDrag): Shot | null {
@@ -134,55 +135,178 @@ export function predictLanding(start: Point, shot: Shot, target?: Point,
 }
 
 interface ObstacleHit { time: number; normal: Point }
+// Box2D ignores restitution for normal approach speeds below 1 m/s.
+const RESTITUTION_THRESHOLD = 1;
+// Adjacent convex pieces of one silhouette can be touched in the same sweep.
+const SIMULTANEOUS_CONTACT_SECONDS = 2e-4;
+const SIMULTANEOUS_NORMAL_DOT = .5;
 
-function obstacleHit(from: Point, vx: number, vy: number, radius: number, obstacle: CombatObstacle): ObstacleHit | null {
+function rayIntersectsAabb(from: Point, vx: number, vy: number,
+    minX: number, minY: number, maxX: number, maxY: number): boolean {
+    let enter = 0, exit = Infinity;
+    for (const [origin, delta, min, max] of [
+        [from.x, vx, minX, maxX], [from.y, vy, minY, maxY],
+    ] as const) {
+        if (Math.abs(delta) < 1e-9) {
+            if (origin < min || origin > max) return false;
+            continue;
+        }
+        let first = (min - origin) / delta, second = (max - origin) / delta;
+        if (first > second) [first, second] = [second, first];
+        enter = Math.max(enter, first);
+        exit = Math.min(exit, second);
+        if (enter > exit) return false;
+    }
+    return exit >= 0 && enter <= exit;
+}
+
+/** Exact sweep of a circle against an oriented box, including its rounded corners. */
+function boxObstacleHit(from: Point, vx: number, vy: number, radius: number, box: CombatObstacleBox): ObstacleHit | null {
+    const tolerance = 1e-5;
+    const cos = Math.cos(box.angle), sin = Math.sin(box.angle);
+    const dx = from.x - box.x, dy = from.y - box.y;
+    const ox = dx * cos + dy * sin, oy = -dx * sin + dy * cos;
+    const lvx = vx * cos + vy * sin, lvy = -vx * sin + vy * cos;
+    const outsideX = Math.max(0, Math.abs(ox) - box.halfWidth);
+    const outsideY = Math.max(0, Math.abs(oy) - box.halfHeight);
+    if (outsideX * outsideX + outsideY * outsideY < radius * radius - tolerance) return null;
+    const speedSq = lvx * lvx + lvy * lvy;
+    if (speedSq < 1e-12) return null;
+    let bestTime = Infinity, normalX = 0, normalY = 0;
+    const consider = (time: number, nx: number, ny: number): void => {
+        if (time < -1e-8 || time >= bestTime) return;
+        bestTime = Math.max(0, time);
+        normalX = nx;
+        normalY = ny;
+    };
+    const hitRectangle = (minX: number, maxX: number, minY: number, maxY: number): void => {
+        let enter = -Infinity, exit = Infinity, nx = 0, ny = 0;
+        for (const [origin, delta, min, max, axis] of [
+            [ox, lvx, minX, maxX, 0], [oy, lvy, minY, maxY, 1],
+        ] as const) {
+            if (Math.abs(delta) < 1e-9) {
+                if (origin < min || origin > max) return;
+                continue;
+            }
+            let first = (min - origin) / delta, second = (max - origin) / delta;
+            let sign = -1;
+            if (first > second) {
+                [first, second] = [second, first];
+                sign = 1;
+            }
+            if (first > enter) {
+                enter = first;
+                nx = axis === 0 ? sign : 0;
+                ny = axis === 1 ? sign : 0;
+            }
+            exit = Math.min(exit, second);
+            if (enter > exit) return;
+        }
+        if (enter <= exit) consider(enter, nx, ny);
+    };
+    const halfWidth = box.halfWidth, halfHeight = box.halfHeight;
+    hitRectangle(-halfWidth - radius, halfWidth + radius, -halfHeight, halfHeight);
+    hitRectangle(-halfWidth, halfWidth, -halfHeight - radius, halfHeight + radius);
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+        const centerX = sx * halfWidth, centerY = sy * halfHeight;
+        const fx = ox - centerX, fy = oy - centerY;
+        const c = fx * fx + fy * fy - radius * radius;
+        const b = fx * lvx + fy * lvy;
+        const discriminant = b * b - speedSq * c;
+        if (discriminant < 0) continue;
+        const time = (-b - Math.sqrt(discriminant)) / speedSq;
+        if (time < -1e-8) continue;
+        const hitX = fx + lvx * time, hitY = fy + lvy * time;
+        consider(time, hitX / radius, hitY / radius);
+    }
+    if (!Number.isFinite(bestTime)) return null;
+    return { time: bestTime, normal: {
+        x: normalX * cos - normalY * sin,
+        y: normalX * sin + normalY * cos,
+    } };
+}
+
+/** Exact circle sweep against a convex polygon: offset edge strips plus vertex disks. */
+function polygonObstacleHit(from: Point, vx: number, vy: number, radius: number, polygon: CombatObstaclePolygon): ObstacleHit | null {
+    const tolerance = 1e-5;
+    if (pointObstaclePolygonDistanceSq(from, polygon) < radius * radius - tolerance) return null;
+    const speedSq = vx * vx + vy * vy;
+    if (speedSq < 1e-12) return null;
+    if (!rayIntersectsAabb(from, vx, vy, polygon.minX - radius, polygon.minY - radius,
+        polygon.maxX + radius, polygon.maxY + radius)) return null;
+    let bestTime = Infinity, normalX = 0, normalY = 0;
+    const consider = (time: number, nx: number, ny: number): void => {
+        if (time < -1e-8 || time >= bestTime) return;
+        bestTime = Math.max(0, time);
+        normalX = nx;
+        normalY = ny;
+    };
+    const { vertices, normals } = polygon;
+    for (let index = 0; index < vertices.length; index++) {
+        const a = vertices[index], b = vertices[(index + 1) % vertices.length], normal = normals[index];
+        const approach = vx * normal.x + vy * normal.y;
+        if (approach < -1e-9) {
+            const gap = (a.x - from.x) * normal.x + (a.y - from.y) * normal.y + radius;
+            const time = gap / approach;
+            if (time >= -1e-8) {
+                const edgeX = b.x - a.x, edgeY = b.y - a.y;
+                const hitX = from.x + vx * time - a.x, hitY = from.y + vy * time - a.y;
+                const projection = (hitX * edgeX + hitY * edgeY) / (edgeX * edgeX + edgeY * edgeY);
+                if (projection > 0 && projection < 1) consider(time, normal.x, normal.y);
+            }
+        }
+        const fx = from.x - a.x, fy = from.y - a.y;
+        const c = fx * fx + fy * fy - radius * radius;
+        if (c <= 0) {
+            consider(0, fx / radius, fy / radius);
+            continue;
+        }
+        const bTerm = fx * vx + fy * vy;
+        const discriminant = bTerm * bTerm - speedSq * c;
+        if (discriminant < 0) continue;
+        const time = (-bTerm - Math.sqrt(discriminant)) / speedSq;
+        if (time < -1e-8) continue;
+        const inv = 1 / radius;
+        consider(time, (fx + vx * time) * inv, (fy + vy * time) * inv);
+    }
+    if (!Number.isFinite(bestTime)) return null;
+    return { time: bestTime, normal: { x: normalX, y: normalY } };
+}
+
+function obstacleHits(from: Point, vx: number, vy: number, radius: number, obstacle: CombatObstacle): ObstacleHit[] {
     if (obstacle.kind === 'circle') {
         const expanded = obstacle.radius + radius;
         const x = from.x - obstacle.x, y = from.y - obstacle.y;
         const c = x * x + y * y - expanded * expanded;
-        if (c <= 0) return null;
+        if (c <= 0) return [];
         const a = vx * vx + vy * vy;
-        if (a < 1e-12) return null;
+        if (a < 1e-12) return [];
         const b = x * vx + y * vy, discriminant = b * b - a * c;
-        if (discriminant < 0) return null;
+        if (discriminant < 0) return [];
         const time = (-b - Math.sqrt(discriminant)) / a;
-        if (time < 0) return null;
+        if (time < 0) return [];
         const nx = (from.x + vx * time - obstacle.x) / expanded;
         const ny = (from.y + vy * time - obstacle.y) / expanded;
-        return { time, normal: { x: nx, y: ny } };
+        return [{ time, normal: { x: nx, y: ny } }];
     }
-    const cos = Math.cos(obstacle.angle), sin = Math.sin(obstacle.angle);
-    const dx = from.x - obstacle.x, dy = from.y - obstacle.y;
-    const ox = dx * cos + dy * sin, oy = -dx * sin + dy * cos;
-    const lvx = vx * cos + vy * sin, lvy = -vx * sin + vy * cos;
-    const halfX = obstacle.halfWidth + radius, halfY = obstacle.halfHeight + radius;
-    let enter = -Infinity, exit = Infinity, normalX = 0, normalY = 0;
-    for (const [origin, delta, min, max, axis] of [
-        [ox, lvx, -halfX, halfX, 0], [oy, lvy, -halfY, halfY, 1],
-    ] as const) {
-        if (Math.abs(delta) < 1e-9) {
-            if (origin < min || origin > max) return null;
-            continue;
-        }
-        let first = (min - origin) / delta, second = (max - origin) / delta;
-        let sign = -1;
-        if (first > second) {
-            [first, second] = [second, first];
-            sign = 1;
-        }
-        if (first > enter) {
-            enter = first;
-            normalX = axis === 0 ? sign : 0;
-            normalY = axis === 1 ? sign : 0;
-        }
-        exit = Math.min(exit, second);
-        if (enter > exit) return null;
+    if (obstacle.kind === 'polygon') {
+        const hit = polygonObstacleHit(from, vx, vy, radius, obstacle);
+        return hit ? [hit] : [];
     }
-    if (enter < 0 || enter > exit) return null;
-    return { time: enter, normal: {
-        x: normalX * cos - normalY * sin,
-        y: normalX * sin + normalY * cos,
-    } };
+    if (obstacle.kind === 'compound') {
+        if (!rayIntersectsAabb(from, vx, vy, obstacle.minX - radius, obstacle.minY - radius,
+            obstacle.maxX + radius, obstacle.maxY + radius)) return [];
+        const hits: ObstacleHit[] = [];
+        for (const part of obstacle.parts) {
+            const candidate = 'vertices' in part
+                ? polygonObstacleHit(from, vx, vy, radius, part)
+                : boxObstacleHit(from, vx, vy, radius, part);
+            if (candidate && candidate.time >= -1e-8) hits.push(candidate);
+        }
+        return hits;
+    }
+    const hit = boxObstacleHit(from, vx, vy, radius, obstacle);
+    return hit ? [hit] : [];
 }
 
 function simulatePath(start: Point, shot: Shot, inset: number, seconds: number,
@@ -202,25 +326,47 @@ function simulatePath(start: Point, shot: Shot, inset: number, seconds: number,
             const ty = !entered ? Infinity : vy > 1e-8 ? (b.top - y) / vy : vy < -1e-8 ? (b.bottom - y) / vy : Infinity;
             let hit = Math.min(tx >= -1e-8 ? Math.max(0, tx) : Infinity,
                 ty >= -1e-8 ? Math.max(0, ty) : Infinity);
-            let solid: ObstacleHit | null = null;
+            const solidCandidates: ObstacleHit[] = [];
             if (entered) for (const obstacle of obstacles) {
-                const candidate = obstacleHit({ x, y }, vx, vy, inset, obstacle);
-                if (candidate && candidate.time >= -1e-8 && (!solid || candidate.time < solid.time)) solid = candidate;
+                solidCandidates.push(...obstacleHits({ x, y }, vx, vy, inset, obstacle));
             }
-            if (solid && solid.time < hit) hit = Math.max(0, solid.time);
+            let earliestSolid = Infinity;
+            for (const candidate of solidCandidates) earliestSolid = Math.min(earliestSolid, candidate.time);
+            if (earliestSolid < hit) hit = Math.max(0, earliestSolid);
             if (hit > remaining) { x += vx * remaining; y += vy * remaining; remaining = 0; break; }
             x += vx * hit; y += vy * hit; remaining -= hit;
             visit?.(x, y);
             let reflected = false;
-            if (solid && Math.abs(solid.time - hit) <= 1e-7) {
-                const speed = vx * solid.normal.x + vy * solid.normal.y;
-                vx -= (1 + RULES.wallRestitution) * speed * solid.normal.x;
-                vy -= (1 + RULES.wallRestitution) * speed * solid.normal.y;
-                x += solid.normal.x * .01; y += solid.normal.y * .01;
+            if (Number.isFinite(earliestSolid) && Math.abs(earliestSolid - hit) <= 1e-7) {
+                const contacts = solidCandidates.filter(candidate =>
+                    candidate.time <= earliestSolid + SIMULTANEOUS_CONTACT_SECONDS);
+                const primary = contacts[0].normal;
+                let nx = primary.x, ny = primary.y;
+                if (contacts.length > 1) {
+                    let sumX = 0, sumY = 0, count = 0;
+                    for (const contact of contacts) {
+                        if (contact.normal.x * primary.x + contact.normal.y * primary.y < SIMULTANEOUS_NORMAL_DOT)
+                            continue;
+                        sumX += contact.normal.x; sumY += contact.normal.y; count++;
+                    }
+                    const length = Math.hypot(sumX, sumY);
+                    if (count && length > 1e-6) { nx = sumX / length; ny = sumY / length; }
+                }
+                const speed = vx * nx + vy * ny;
+                const restitution = speed < -RESTITUTION_THRESHOLD * RULES.ptm ? RULES.wallRestitution : 0;
+                vx -= (1 + restitution) * speed * nx;
+                vy -= (1 + restitution) * speed * ny;
+                x += nx * .01; y += ny * .01;
                 reflected = true;
             }
-            if (Math.abs(tx - hit) < 1e-7) { vx *= -RULES.wallRestitution; reflected = true; }
-            if (Math.abs(ty - hit) < 1e-7) { vy *= -RULES.wallRestitution; reflected = true; }
+            if (Math.abs(tx - hit) < 1e-7) {
+                vx *= Math.abs(vx) > RESTITUTION_THRESHOLD * RULES.ptm ? -RULES.wallRestitution : 0;
+                reflected = true;
+            }
+            if (Math.abs(ty - hit) < 1e-7) {
+                vy *= Math.abs(vy) > RESTITUTION_THRESHOLD * RULES.ptm ? -RULES.wallRestitution : 0;
+                reflected = true;
+            }
             if (!reflected) remaining = 0;
         }
         if (!entered && inside({ x, y })) entered = true;

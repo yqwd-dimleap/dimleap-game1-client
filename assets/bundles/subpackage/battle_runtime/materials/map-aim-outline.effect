@@ -1,0 +1,85 @@
+// Alpha-silhouette contour used while the slingshot is being pulled.
+CCEffect %{
+  techniques:
+  - passes:
+    - vert: map-outline-vs:vert
+      frag: map-outline-fs:frag
+      depthStencilState:
+        depthTest: false
+        depthWrite: false
+      blendState:
+        targets:
+        - blend: true
+          blendSrc: src_alpha
+          blendDst: one_minus_src_alpha
+          blendDstAlpha: one_minus_src_alpha
+      rasterizerState:
+        cullMode: none
+      properties:
+        outlineColor: { value: [0.015, 0.015, 0.018, 1], editor: { type: color } }
+        outlineParams: { value: [0.006, 0.006, 0, 0] }
+}%
+
+CCProgram map-outline-vs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+  #if USE_LOCAL
+    #include <builtin/uniforms/cc-local>
+  #endif
+
+  in vec3 a_position;
+  in vec2 a_texCoord;
+  in vec4 a_color;
+
+  out vec4 v_light;
+  out vec2 uv0;
+
+  vec4 vert () {
+    vec4 pos = vec4(a_position, 1);
+    #if USE_LOCAL
+      pos = cc_matWorld * pos;
+    #endif
+    pos = cc_matViewProj * pos;
+    uv0 = a_texCoord;
+    v_light = a_color;
+    return pos;
+  }
+}%
+
+CCProgram map-outline-fs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+
+  in vec4 v_light;
+  in vec2 uv0;
+  #pragma builtin(local)
+  layout(set = 2, binding = 12) uniform sampler2D cc_spriteTexture;
+
+  uniform Outline {
+    vec4 outlineColor;
+    vec4 outlineParams; // xy: UV distance from the silhouette edge
+  };
+
+  float silhouette(vec2 uv) {
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
+    return texture(cc_spriteTexture, uv).a;
+  }
+
+  vec4 frag () {
+    float alpha = silhouette(uv0) * v_light.a;
+    vec2 s = outlineParams.xy;
+    float edge = silhouette(uv0 + vec2(s.x, 0.0));
+    edge = min(edge, silhouette(uv0 - vec2(s.x, 0.0)));
+    edge = min(edge, silhouette(uv0 + vec2(0.0, s.y)));
+    edge = min(edge, silhouette(uv0 - vec2(0.0, s.y)));
+    edge = min(edge, silhouette(uv0 + s));
+    edge = min(edge, silhouette(uv0 - s));
+    edge = min(edge, silhouette(uv0 + vec2(s.x, -s.y)));
+    edge = min(edge, silhouette(uv0 + vec2(-s.x, s.y)));
+
+    float inside = smoothstep(0.08, 0.55, alpha);
+    float contour = inside * (1.0 - smoothstep(0.08, 0.82, edge)) * outlineColor.a;
+    if (contour <= 0.01) discard;
+    return vec4(outlineColor.rgb, contour);
+  }
+}%

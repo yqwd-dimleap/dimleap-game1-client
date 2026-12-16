@@ -25,7 +25,7 @@ import { BUNDLES } from '../../core/Bundles';
 import { createBattleConfig } from '../../model/battle/BattleConfig';
 import {
     _decorator, Component, Node, Label, Graphics, Color, Prefab, EffectAsset,
-    instantiate, isValid, PhysicsSystem2D, Vec2, Vec3, UITransform, BoxCollider2D, Camera, Canvas, game, Game, Collider2D, Contact2DType, IPhysics2DContact, sys, SpriteFrame, sp,
+    instantiate, isValid, PhysicsSystem2D, Vec2, Vec3, UITransform, BoxCollider2D, PolygonCollider2D, Camera, Canvas, game, Game, Collider2D, Contact2DType, IPhysics2DContact, sys, SpriteFrame, sp,
     UIOpacity, tween, Tween,
 } from 'cc';
 import { BattleWorldView } from './presentation/BattleWorldView';
@@ -243,15 +243,16 @@ export class MatchController extends Component {
             const match = app.battleMatch ?? (app.battleMatch = createBattleMatch(Math.random, Date.now(), app.profile));
             if (tutorialBattle) match.red = { nickname: '新手训练师', avatar: 2 };
             const mapDefinition = battleMapById(tutorialBattle ? 'map_1_1' : cloudBattle.map.mapId);
-            const [mapPrefab, highlightEffect] = await Promise.all([
+            const [mapPrefab, highlightEffect, aimOutlineEffect] = await Promise.all([
                 resources.load(mapDefinition.bundle, mapDefinition.path, Prefab, undefined, 'critical'),
                 resources.load(BUNDLES.battleRuntime, 'materials/buffer-highlight', EffectAsset, undefined, 'normal'),
+                resources.load(BUNDLES.battleRuntime, 'materials/map-aim-outline', EffectAsset, undefined, 'normal'),
             ]);
             if (!isValid(this, true) || this.leaving) return;
             const mapRoot = this.world.installMap(mapPrefab as Prefab);
             const mapZones = mapRoot.getChildByName('ZoneLayer');
             if (!mapZones) throw new Error(`${mapDefinition.id} requires ZoneLayer`);
-            this.mapView.bind(mapDefinition.id, mapZones, highlightEffect as EffectAsset);
+            this.mapView.bind(mapDefinition.id, mapZones, highlightEffect as EffectAsset, aimOutlineEffect as EffectAsset);
             // Fixed map prefabs are the visual and gameplay source of truth.
             this.mapView.randomizeZones = false;
             this.mapView.layoutSeed = 0;
@@ -379,7 +380,10 @@ export class MatchController extends Component {
                 p => this.session.phase === 'ready' && this.session.pending && distance(p, this.session.pending.node.position) < 74
                     ? { x: this.session.pending.node.position.x, y: this.session.pending.node.position.y } : null,
                 (dx, dy) => this.aim(dx, dy), (dx, dy) => this.release(dx, dy), () => this.clearAim(), this.camera.camera, this.node,
-                () => this.tutorialGuide?.hideShootGuide());
+                () => {
+                    this.tutorialGuide?.hideShootGuide();
+                    this.mapView?.setAimPreview(true);
+                });
             game.on(Game.EVENT_HIDE, this.onHide, this); game.on(Game.EVENT_SHOW, this.onShow, this);
             if (!GM_VISIBLE) {
                 const debugButton = hud.getChildByName('OpenHeroBattleGM');
@@ -534,7 +538,7 @@ export class MatchController extends Component {
         this.roundPresentationSerial++;
         const tutorialBattle = GameApp.instance.isTutorialBattle;
         if (!preserveSeries) {
-            this.series.reset(tutorialBattle ? 0 : Math.random() < .5 ? 0 : 1);
+            this.series.reset(0);
             this.seriesFinalized = false;
             this.session.playerTimeouts = 0;
             this.session.draftCardUnlocks = [true, true, false, false, false, false];
@@ -649,6 +653,10 @@ export class MatchController extends Component {
             if (collider.restitution === RULES.wallRestitution) continue;
             collider.restitution = RULES.wallRestitution; collider.apply();
         }
+        for (const collider of this.board.getComponentsInChildren(PolygonCollider2D)) {
+            if (collider.restitution === RULES.wallRestitution) continue;
+            collider.restitution = RULES.wallRestitution; collider.apply();
+        }
         if (this.session.phase === 'settling') this.session.shotDeadline = this.session.timer + shotWaitLimit(this.movingSpeedEnvelope());
         if (this.session.mode === 'battle' && this.session.turn === 1 && this.session.pending && (this.session.phase === 'ai' || this.session.phase === 'framing')) {
             this.session.lastBotPlan = this.botPlan([this.session.pending.hero], this.session.budget.used[1]);
@@ -754,7 +762,8 @@ export class MatchController extends Component {
             AudioService.play('slingDraw', .42, 850);
             this.lastDrawSoundPoint = { x: dx, y: dy };
         }
-        this.clearAim(false);
+        this.clearAim(false, true);
+        this.mapView?.setAimPreview(true);
         const pull = this.pullToken(dx, dy);
         const shot = shotFromDrag(pull.x, pull.y, this.session.turn, this.pullLimit());
         if (!shot) { this.label('guide', '向己方后方拉开；左右拖拽受角度限制，短拉松开取消'); return; }
@@ -768,8 +777,9 @@ export class MatchController extends Component {
         this.drawPower();
         this.label('guide', `力度 ${Math.round(shot.power * 100)}% · 轨迹带包含障碍物与边墙反弹`);
     }
-    private clearAim(resetPouch = true): void {
+    private clearAim(resetPouch = true, keepMapPreview = false): void {
         if (!this.world) return;
+        if (!keepMapPreview) this.mapView?.setAimPreview(false);
         if (resetPouch && this.session.pending) {
             const p = this.spawnPoint(); this.session.pending.node.setPosition(p.x, p.y);
             this.session.pending.setMountAngle(this.session.turn === 0 ? 0 : 180);
@@ -1194,6 +1204,8 @@ export class MatchController extends Component {
             wallHits: this.wallHits, arena: { width: RULES.width, height: RULES.height, ...arenaEdges() }, camera: this.camera?.snapshot(), worldScale: this.board.scale, lastShot: this.session.lastShot, outcome: this.session.latestOutcome,
             map: {
                 id: this.session.mapId, seed: this.mapView?.seed ?? null, zones: this.session.zones,
+                aimPreview: this.mapView?.aimPreviewVisible ?? false,
+                aimOutlines: this.mapView?.aimOutlineCount ?? 0,
                 highlightedZones: [...(this.mapView?.highlightedZoneIds ?? [])],
                 obstacles: this.session.obstacles
             },

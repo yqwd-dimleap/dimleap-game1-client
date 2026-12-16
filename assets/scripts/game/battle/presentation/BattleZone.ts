@@ -22,6 +22,7 @@ export class BattleZone extends Component {
     private highlightTarget = 0;
     private highlightClock = 0;
     private pulseActive = false;
+    private aimPreviewActive = false;
     get highlighted(): boolean { return this.highlightTarget > 0; }
 
     setHighlightEffect(effect: EffectAsset): void {
@@ -33,7 +34,7 @@ export class BattleZone extends Component {
     /** Fills the whole authored buffer silhouette while a moving token touches it. */
     trackHighlight(active: boolean, dt: number): void {
         const step = Math.max(0, Math.min(dt, .1));
-        active = active || this.pulseActive;
+        active = active || this.pulseActive || this.aimPreviewActive;
         this.highlightTarget = active ? 1 : 0;
         this.highlightClock += step;
         const rate = active ? 10 : 24;
@@ -56,6 +57,13 @@ export class BattleZone extends Component {
 
     setTutorialPulse(active: boolean): void {
         this.pulseActive = active;
+    }
+
+    setAimPreview(active: boolean): void {
+        if (this.aimPreviewActive === active) return;
+        this.aimPreviewActive = active;
+        if (active) this.trackHighlight(true, .1);
+        else if (!this.pulseActive) this.clearHighlight();
     }
 
     clearHighlight(): void {

@@ -17,9 +17,67 @@ const STUCK_DISTANCE = 6;
 const STUCK_SECONDS = .8;
 interface MovingUnit extends Point { id: number; team: Team }
 export interface CombatBounds { x: number; y: number; centerX?: number; centerY?: number }
+export interface CombatObstacleBox {
+    x: number;
+    y: number;
+    halfWidth: number;
+    halfHeight: number;
+    angle: number;
+}
+export interface CombatObstaclePolygon {
+    x: number;
+    y: number;
+    vertices: readonly Point[];
+    normals: readonly Point[];
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+}
+export type CombatObstaclePart = CombatObstacleBox | CombatObstaclePolygon;
 export type CombatObstacle =
     | { id?: string; kind: 'circle'; x: number; y: number; radius: number }
-    | { id?: string; kind: 'box'; x: number; y: number; halfWidth: number; halfHeight: number; angle: number };
+    | ({ id?: string; kind: 'box' } & CombatObstacleBox)
+    | ({ id?: string; kind: 'polygon' } & CombatObstaclePolygon)
+    | {
+        id?: string;
+        kind: 'compound';
+        x: number;
+        y: number;
+        minX: number;
+        minY: number;
+        maxX: number;
+        maxY: number;
+        parts: readonly CombatObstaclePart[];
+    };
+
+/** Builds the shared convex-polygon representation used by both Box2D fixtures and trajectory prediction. */
+export function createObstaclePolygon(source: readonly Point[]): CombatObstaclePolygon {
+    if (source.length < 3) throw new Error('Obstacle polygon requires at least three vertices');
+    const vertices = source.map(point => ({ x: point.x, y: point.y }));
+    let area = 0;
+    for (let index = 0; index < vertices.length; index++) {
+        const current = vertices[index], next = vertices[(index + 1) % vertices.length];
+        area += current.x * next.y - next.x * current.y;
+    }
+    if (area < 0) vertices.reverse();
+    const normals: Point[] = [];
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let index = 0; index < vertices.length; index++) {
+        const current = vertices[index], next = vertices[(index + 1) % vertices.length];
+        const dx = next.x - current.x, dy = next.y - current.y, length = Math.hypot(dx, dy);
+        normals.push(length > 1e-9 ? { x: dy / length, y: -dx / length } : { x: 0, y: 0 });
+        minX = Math.min(minX, current.x); maxX = Math.max(maxX, current.x);
+        minY = Math.min(minY, current.y); maxY = Math.max(maxY, current.y);
+    }
+    return {
+        x: (minX + maxX) * .5, y: (minY + maxY) * .5,
+        vertices, normals, minX, minY, maxX, maxY,
+    };
+}
+function isObstaclePolygon(part: CombatObstaclePart): part is CombatObstaclePolygon {
+    return 'vertices' in part;
+}
 export interface SteeringState {
     side: number;
     blockedFor: number;
@@ -52,17 +110,57 @@ export function attackAligned(origin: Point, target: Point, slope = ATTACK_SLOPE
 }
 
 /** Solid obstacle test for a unit body. Tangency is permitted; crossing or overlap is not. */
+function circleIntersectsBox(point: Point, radius: number, box: CombatObstacleBox): boolean {
+    const tolerance = 1e-5;
+    const cos = Math.cos(box.angle), sin = Math.sin(box.angle);
+    const dx = point.x - box.x, dy = point.y - box.y;
+    const localX = dx * cos + dy * sin, localY = -dx * sin + dy * cos;
+    const outsideX = Math.max(0, Math.abs(localX) - box.halfWidth);
+    const outsideY = Math.max(0, Math.abs(localY) - box.halfHeight);
+    return outsideX * outsideX + outsideY * outsideY < radius * radius - tolerance;
+}
+
+function pointInObstaclePolygon(point: Point, polygon: CombatObstaclePolygon): boolean {
+    const { vertices, normals } = polygon;
+    for (let index = 0; index < vertices.length; index++) {
+        const vertex = vertices[index], normal = normals[index];
+        if ((point.x - vertex.x) * normal.x + (point.y - vertex.y) * normal.y > 1e-9) return false;
+    }
+    return true;
+}
+
+/** Exact distance from a point to a solid convex polygon; zero inside or on its boundary. */
+export function pointObstaclePolygonDistanceSq(point: Point, polygon: CombatObstaclePolygon): number {
+    if (pointInObstaclePolygon(point, polygon)) return 0;
+    const { vertices } = polygon;
+    let nearest = Infinity;
+    for (let index = 0; index < vertices.length; index++) {
+        nearest = Math.min(nearest, pointSegmentDistanceSq(point, vertices[index], vertices[(index + 1) % vertices.length]));
+    }
+    return nearest;
+}
+
+function circleIntersectsPolygon(point: Point, radius: number, polygon: CombatObstaclePolygon): boolean {
+    const tolerance = 1e-5;
+    if (point.x < polygon.minX - radius || point.x > polygon.maxX + radius ||
+        point.y < polygon.minY - radius || point.y > polygon.maxY + radius) return false;
+    return pointObstaclePolygonDistanceSq(point, polygon) < radius * radius - tolerance;
+}
+
 export function circleIntersectsObstacle(point: Point, radius: number, obstacle: CombatObstacle): boolean {
     const tolerance = 1e-5;
     if (obstacle.kind === 'circle') {
         return Math.hypot(point.x - obstacle.x, point.y - obstacle.y) < radius + obstacle.radius - tolerance;
     }
-    const cos = Math.cos(obstacle.angle), sin = Math.sin(obstacle.angle);
-    const dx = point.x - obstacle.x, dy = point.y - obstacle.y;
-    const localX = dx * cos + dy * sin, localY = -dx * sin + dy * cos;
-    const outsideX = Math.max(0, Math.abs(localX) - obstacle.halfWidth);
-    const outsideY = Math.max(0, Math.abs(localY) - obstacle.halfHeight);
-    return outsideX * outsideX + outsideY * outsideY < radius * radius - tolerance;
+    if (obstacle.kind === 'compound') {
+        if (point.x < obstacle.minX - radius || point.x > obstacle.maxX + radius ||
+            point.y < obstacle.minY - radius || point.y > obstacle.maxY + radius) return false;
+        return obstacle.parts.some(part => isObstaclePolygon(part)
+            ? circleIntersectsPolygon(point, radius, part)
+            : circleIntersectsBox(point, radius, part));
+    }
+    if (obstacle.kind === 'polygon') return circleIntersectsPolygon(point, radius, obstacle);
+    return circleIntersectsBox(point, radius, obstacle);
 }
 
 function segmentHitsExpandedBox(from: Point, to: Point, minX: number, minY: number, maxX: number, maxY: number): boolean {
@@ -108,6 +206,48 @@ function segmentBoxDistanceSq(from: Point, to: Point, halfWidth: number, halfHei
 }
 
 /** Swept test prevents a fast body from jumping across a thin collider in one step. */
+function segmentIntersectsBox(from: Point, to: Point, radius: number, box: CombatObstacleBox): boolean {
+    const tolerance = 1e-5;
+    const cos = Math.cos(box.angle), sin = Math.sin(box.angle);
+    const local = (point: Point): Point => {
+        const dx = point.x - box.x, dy = point.y - box.y;
+        return { x: dx * cos + dy * sin, y: -dx * sin + dy * cos };
+    };
+    const a = local(from), b = local(to);
+    return segmentBoxDistanceSq(a, b, box.halfWidth, box.halfHeight) < radius * radius - tolerance;
+}
+
+function segmentsIntersect(a: Point, b: Point, c: Point, d: Point): boolean {
+    const abx = b.x - a.x, aby = b.y - a.y, cdx = d.x - c.x, cdy = d.y - c.y;
+    const denominator = abx * cdy - aby * cdx;
+    if (Math.abs(denominator) < 1e-12) return false;
+    const acx = c.x - a.x, acy = c.y - a.y;
+    const first = (acx * cdy - acy * cdx) / denominator;
+    const second = (acx * aby - acy * abx) / denominator;
+    return first >= 0 && first <= 1 && second >= 0 && second <= 1;
+}
+
+function segmentPolygonDistanceSq(from: Point, to: Point, polygon: CombatObstaclePolygon): number {
+    if (pointInObstaclePolygon(from, polygon) || pointInObstaclePolygon(to, polygon)) return 0;
+    const { vertices } = polygon;
+    let nearest = Infinity;
+    for (let index = 0; index < vertices.length; index++) {
+        const a = vertices[index], b = vertices[(index + 1) % vertices.length];
+        if (segmentsIntersect(from, to, a, b)) return 0;
+        nearest = Math.min(nearest,
+            pointSegmentDistanceSq(a, from, to), pointSegmentDistanceSq(b, from, to),
+            pointSegmentDistanceSq(from, a, b), pointSegmentDistanceSq(to, a, b));
+    }
+    return nearest;
+}
+
+function segmentIntersectsPolygon(from: Point, to: Point, radius: number, polygon: CombatObstaclePolygon): boolean {
+    const tolerance = 1e-5;
+    if (Math.max(from.x, to.x) < polygon.minX - radius || Math.min(from.x, to.x) > polygon.maxX + radius ||
+        Math.max(from.y, to.y) < polygon.minY - radius || Math.min(from.y, to.y) > polygon.maxY + radius) return false;
+    return segmentPolygonDistanceSq(from, to, polygon) < radius * radius - tolerance;
+}
+
 export function segmentIntersectsObstacle(from: Point, to: Point, radius: number, obstacle: CombatObstacle): boolean {
     const tolerance = 1e-5;
     if (obstacle.kind === 'circle') {
@@ -118,13 +258,15 @@ export function segmentIntersectsObstacle(from: Point, to: Point, radius: number
         return Math.hypot(from.x + dx * t - obstacle.x, from.y + dy * t - obstacle.y) <
             radius + obstacle.radius - tolerance;
     }
-    const cos = Math.cos(obstacle.angle), sin = Math.sin(obstacle.angle);
-    const local = (point: Point): Point => {
-        const dx = point.x - obstacle.x, dy = point.y - obstacle.y;
-        return { x: dx * cos + dy * sin, y: -dx * sin + dy * cos };
-    };
-    const a = local(from), b = local(to);
-    return segmentBoxDistanceSq(a, b, obstacle.halfWidth, obstacle.halfHeight) < radius * radius - tolerance;
+    if (obstacle.kind === 'compound') {
+        if (Math.max(from.x, to.x) < obstacle.minX - radius || Math.min(from.x, to.x) > obstacle.maxX + radius ||
+            Math.max(from.y, to.y) < obstacle.minY - radius || Math.min(from.y, to.y) > obstacle.maxY + radius) return false;
+        return obstacle.parts.some(part => isObstaclePolygon(part)
+            ? segmentIntersectsPolygon(from, to, radius, part)
+            : segmentIntersectsBox(from, to, radius, part));
+    }
+    if (obstacle.kind === 'polygon') return segmentIntersectsPolygon(from, to, radius, obstacle);
+    return segmentIntersectsBox(from, to, radius, obstacle);
 }
 
 /** Approach a side of the enemy, orbiting nearby bodies rather than cutting through them. */
@@ -194,6 +336,13 @@ function navigationPoints(obstacles: readonly CombatObstacle[], radius: number, 
             const r = obstacle.radius + radius + ROUTE_CLEARANCE;
             for (const [sx, sy] of [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]])
                 add({ x: obstacle.x + sx * r, y: obstacle.y + sy * r });
+        } else if (obstacle.kind === 'compound' || obstacle.kind === 'polygon') {
+            const ext = radius + ROUTE_CLEARANCE;
+            const centerX = (obstacle.minX + obstacle.maxX) * .5, centerY = (obstacle.minY + obstacle.maxY) * .5;
+            const halfWidth = (obstacle.maxX - obstacle.minX) * .5 + ext;
+            const halfHeight = (obstacle.maxY - obstacle.minY) * .5 + ext;
+            for (const [sx, sy] of [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]])
+                add({ x: centerX + sx * halfWidth, y: centerY + sy * halfHeight });
         } else {
             const cos = Math.cos(obstacle.angle), sin = Math.sin(obstacle.angle);
             const hx = obstacle.halfWidth + radius + ROUTE_CLEARANCE;
