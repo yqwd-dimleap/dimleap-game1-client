@@ -29,6 +29,8 @@ export class BattleSession {
     activeCardIndex = 0;
     cardSelectionAdPending = false;
     cardSelectionPointsClaimed = false;
+    cardSelectionFreeRerollUsed = false;
+    cardSelectionPointBonus = 0;
     blueDraftCostsCommitted = false;
     budget = new DeploymentBudget(STARTER_LINEUP, STARTER_LINEUP);
     timer = 0;

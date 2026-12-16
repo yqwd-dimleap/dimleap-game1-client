@@ -5,7 +5,7 @@ export const BATTLE_HAND_SIZE = 3;
 export interface BattleHandCard {
     readonly id: HeroId;
     readonly cost: number;
-    readonly tier: 1 | 2 | 3;
+    readonly tier: 1 | 2 | 3 | 4;
 }
 
 interface ScoredHand {
@@ -38,7 +38,7 @@ function combinations(cards: readonly BattleHandCard[]): BattleHandCard[][] {
 function score(cards: readonly BattleHandCard[]): ScoredHand {
     return {
         cards,
-        highTier: cards.filter(card => card.tier === 3).length,
+        highTier: cards.filter(card => card.tier >= 3).length,
         midTier: cards.filter(card => card.tier === 2).length,
         cost: cards.reduce((total, card) => total + card.cost, 0),
     };

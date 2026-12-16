@@ -24,7 +24,7 @@ export function drawBattleHand(
 ): HeroId[] {
     const cards: BattleHandCard[] = available.map(id => {
         const hero = GameTables.current.hero(id);
-        if (hero.tier !== 1 && hero.tier !== 2 && hero.tier !== 3)
+        if (hero.tier !== 1 && hero.tier !== 2 && hero.tier !== 3 && hero.tier !== 4)
             throw new Error(`Unsupported hero card tier: ${id}/${hero.tier}`);
         return { id, cost: hero.action_point_cost, tier: hero.tier };
     });

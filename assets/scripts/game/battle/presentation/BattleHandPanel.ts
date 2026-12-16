@@ -19,6 +19,7 @@ export type DraftRewardKind = 'points' | 'reroll' | 'unlock';
 export interface BattleHandActions {
     selectCandidate(hero: HeroId): void;
     watchRewarded(action: DraftRewardKind, cardIndex?: number): Promise<boolean>;
+    freeReroll(): void;
     startBattle(): void;
 }
 
@@ -37,8 +38,10 @@ export class BattleHandPanel extends Component {
     private bindings: (() => void)[] = [];
     private busy = false;
     private buttonAddPoints?: Node;
-    private buttonReroll?: Node;
+    private buttonRefresh?: Node;
+    private buttonFreeRefresh?: Node;
     private buttonStart?: Node;
+    private addPointsLabel?: Label;
 
     initialize(actions: BattleHandActions, cardPrefab: Prefab, icons: Partial<Record<HeroId, SpriteFrame>>,
         frames: BattleCardFrames): void {
@@ -78,11 +81,16 @@ export class BattleHandPanel extends Component {
             this.lockButtons.push(this.ui.path(`cards_info/bg/btn_unlock_${index + 1}`));
         }
 
-        this.buttonAddPoints = this.ui.path('select_card/btn_1');
-        this.buttonReroll = this.ui.path('select_card/btn_2');
+        this.buttonAddPoints = this.ui.path('cards_info/btn_add');
+        this.buttonRefresh = this.ui.path('select_card/btn_refresh');
+        this.buttonFreeRefresh = this.ui.path('select_card/btn_free');
         this.buttonStart = this.ui.path('cards_info/btn_start');
+        this.addPointsLabel = this.ui.at('cards_info/btn_add/Label', Label);
         this.bindClick(this.buttonAddPoints, () => this.runReward('points'));
-        this.bindClick(this.buttonReroll, () => this.runReward('reroll'));
+        this.bindClick(this.buttonRefresh, () => this.runReward('reroll'));
+        this.bindClick(this.buttonFreeRefresh, () => {
+            if (!this.busy) this.actions?.freeReroll();
+        });
         this.lockButtons.forEach((node, index) => {
             this.bindClick(node, () => this.runReward('unlock', index + 2));
         });
@@ -101,6 +109,8 @@ export class BattleHandPanel extends Component {
         remaining: number,
         adPending: boolean,
         pointsClaimed: boolean,
+        freeRerollUsed: boolean,
+        pointBonus: number,
     ): void {
         this.node.active = true;
         this.ui.path('cards_info').active = true;
@@ -129,11 +139,22 @@ export class BattleHandPanel extends Component {
             const lock = this.lockButtons[index - 2];
             if (lock) lock.active = index >= 2 && !unlocked;
         });
-        // The rewarded +4 action-point action remains available after points are
-        // spent, but only until that reward has been successfully claimed once.
+        const hasOpenSlot = unlockedCards.some((unlocked, index) => unlocked && !selectedCards[index]);
+        const canSelectAny = hasOpenSlot && candidates.some(hero =>
+            HEROES[hero].cost <= remaining && !selectedCards.includes(hero));
+        const showAddPoints = pointsClaimed || remaining <= 1 || !canSelectAny;
+        if (this.buttonAddPoints) this.buttonAddPoints.active = showAddPoints;
+        if (this.addPointsLabel && pointBonus > 0) this.addPointsLabel.string = `粮草+${pointBonus}`;
         this.setButtonEnabled(this.buttonAddPoints, !this.busy && !pointsClaimed);
         this.setSpriteGrayscale(this.buttonAddPoints, pointsClaimed);
-        this.setButtonEnabled(this.buttonReroll, !this.busy);
+        if (this.buttonFreeRefresh) {
+            this.buttonFreeRefresh.active = !freeRerollUsed;
+            this.setButtonEnabled(this.buttonFreeRefresh, !this.busy);
+        }
+        if (this.buttonRefresh) {
+            this.buttonRefresh.active = freeRerollUsed;
+            this.setButtonEnabled(this.buttonRefresh, !this.busy);
+        }
         this.setButtonEnabled(this.buttonStart, !this.busy);
     }
 

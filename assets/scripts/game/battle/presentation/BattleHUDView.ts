@@ -12,7 +12,7 @@ import { GM_VISIBLE } from '../../../core/Gm';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
 import type { BattleMatch } from '../../../model/battle/BattleMatch';
 import type { Team } from '../../../model/battle/types';
-type TurnSpineSkin = 'buzu' | 'duishou' | 'wode';
+type TurnSpineSkin = 'duishou' | 'wode';
 const BANNER_HOLD_SECONDS = .5;
 @_decorator.ccclass('BattleHUDView')
 export class BattleHUDView extends Component {
@@ -24,7 +24,6 @@ export class BattleHUDView extends Component {
     private sequenceRequest = 0;
     private turnRequest = 0;
     private introRunning = false;
-    private cannotTurnShown = false;
     private pendingTurn?: { team: Team; deploying: boolean };
     private forceWinner?: (winner: Team) => void;
     private redWinNode?: Node;
@@ -85,7 +84,7 @@ export class BattleHUDView extends Component {
         const request = ++this.sequenceRequest;
         this.turnRequest++;
         this.turnKey = ''; this.pendingTurn = { team, deploying };
-        this.hideTurnSpine(); this.hideCannotTurn();
+        this.hideTurnSpine();
         this.introRunning = true;
         this.playRoundTurnSpine(round, () => {
             if (request !== this.sequenceRequest || !isValid(this, true)) return;
@@ -102,7 +101,6 @@ export class BattleHUDView extends Component {
         });
     }
     turn(team: Team, deploying: boolean): void {
-        if (this.cannotTurnShown) return;
         if (this.pendingTurn) { this.pendingTurn = { team, deploying }; return; }
         this.presentTurn(team, deploying);
     }
@@ -122,32 +120,11 @@ export class BattleHUDView extends Component {
     }
     private presentTurn(team: Team, deploying: boolean, sequence = 0): void {
         const key = `${team}:${deploying}`; if (this.turnKey === key) return; this.turnKey = key;
-        this.hideCannotTurn();
         if (deploying) {
             this.playTurnSpine(team === 0 ? 'wode' : 'duishou', sequence);
         } else {
             this.hideTurnSpine();
             this.finishRoundIntro(sequence);
-        }
-    }
-    showCannotTurn(team: Team): void {
-        // 行动点不足只提示玩家本人；红方仍按 cannot-turn 状态跳过并继续回合切换。
-        if (team !== 0) return;
-        const request = ++this.sequenceRequest;
-        this.introRunning = true;
-        this.pendingTurn = undefined; this.turnKey = `${team}:cannot-turn`;
-        // 回合介绍只在单局开始时播放一次。行动点不足可以紧接着出现，
-        // 此处直接清掉介绍节点，避免再次触发“回合一”的退场帧。
-        this.stopSpine(this.roundTurnBanner);
-        this.cannotTurnShown = true;
-        this.playTurnSpine('buzu', request);
-    }
-    hideCannotTurn(): void {
-        const wasShown = this.cannotTurnShown;
-        this.cannotTurnShown = false;
-        if (wasShown) {
-            this.hideTurnSpine();
-            this.introRunning = false;
         }
     }
     hideRoundTurn(immediate = false): void {
@@ -168,7 +145,7 @@ export class BattleHUDView extends Component {
     }
     dispose(): void {
         this.sequenceRequest++; this.turnRequest++;
-        this.hideRoundTurn(true); this.hideCannotTurn();
+        this.hideRoundTurn(true);
         this.stopSpine(this.roundTurnBanner);
         this.stopSpine(this.turnBanner);
         this.roundTurnBanner = undefined; this.turnBanner = undefined; this.turnSpineSkin = '';

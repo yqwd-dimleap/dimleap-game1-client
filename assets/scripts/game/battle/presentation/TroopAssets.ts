@@ -13,6 +13,12 @@ import {
 import { BATTLE_FEEDBACK, ENEMY_OUTLINE_SCALE_LIMIT, feedbackValue } from './BattleFeedbackSettings';
 
 export const TROOP_PATHS: Partial<Record<HeroId, string>> = BATTLE_TROOP_PATHS;
+const DEFAULT_TROOP_CLIPS = ['idle', 'walk', 'attack'] as const;
+const TROOP_REQUIRED_CLIPS: Partial<Record<HeroId, readonly string[]>> = {
+    jiantalou: ['idle', 'attack'],
+    dilei: ['idle', 'hit'],
+    cike: ['idle', 'walk', 'born', 'attack'],
+};
 
 /** Loaded only after entering the battle content; no bootstrap resource references. */
 export class TroopAssets {
@@ -77,7 +83,7 @@ export class TroopAssets {
             const data = await res.load(combatBundleForAssetPath(path), path, sp.SkeletonData, undefined, 'critical');
             active();
             const animations = (data.skeletonJson as any)?.animations;
-            for (const clip of ['idle', 'walk', 'attack']) {
+            for (const clip of TROOP_REQUIRED_CLIPS[id] ?? DEFAULT_TROOP_CLIPS) {
                 if (!animations?.[clip]) throw new Error(`兵种动画缺失：${id}/${clip}`);
             }
             this.data.set(id, data);
@@ -86,8 +92,9 @@ export class TroopAssets {
             const path = HERO_MELEE_EFFECTS[id] ?? HERO_RANGED_ART[id]?.path;
             if (!path) return;
             const data = await res.load(combatBundleForAssetPath(path), path, sp.SkeletonData, undefined, 'normal'); active();
-            if (!data.getRuntimeData()?.findAnimation('attack')) throw new Error(`英雄攻击特效缺失：${id}/attack`);
-            if (HERO_RANGED_ART[id]?.impact === 'hit' && !data.getRuntimeData()?.findAnimation('hit'))
+            const animations = (data.skeletonJson as any)?.animations;
+            if (!animations?.attack) throw new Error(`英雄攻击特效缺失：${id}/attack`);
+            if (HERO_RANGED_ART[id]?.impact === 'hit' && !animations?.hit)
                 throw new Error(`英雄命中特效缺失：${id}/hit`);
             this.heroEffects.set(id, data);
         }));

@@ -34,9 +34,20 @@ const RANGED: Partial<Record<HeroId, RangedAttack>> = {
         hitRadius: 38, maxTargets: 3, seekTarget: true },
     gongnuche: { kind: 'bolt', radius: 5, ...BOW_ARC, hitRadius: 42, maxTargets: 4, seekTarget: true },
     huopaoche: { kind: 'shell', radius: 6, ...BOW_ARC, hitRadius: 64, seekTarget: true },
+    // Arrow towers lob arrows like archers; the raised launch point matches the tower bow.
+    jiantalou: { kind: 'arrow', radius: 3, ...BOW_ARC, launchHeight: 68,
+        hitRadius: 30, maxTargets: 3, seekTarget: true },
+    // Fire-lance troops mirror the artillery arc, starting the shell at the muzzle height.
+    huotongbing: { kind: 'shell', radius: 6, ...BOW_ARC, launchHeight: 94, hitRadius: 64, seekTarget: true },
 };
 export const rangedAttack = (hero: HeroId): RangedAttack | undefined => RANGED[hero];
 export const upwardAttack = (hero: HeroId): boolean => !!RANGED[hero]?.arc;
+/** Cike's teleport sequence keeps idle -> walk -> born -> attack readable before each strike. */
+export const CIKE_TIMING = Object.freeze({ idle: .25, walk: .6, born: .6 });
+/** Seconds an enemy must remain in contact before a mine's final blinking phase starts. */
+export const MINE_FUSE_SECONDS = 3;
+/** Seconds a mine keeps blinking after the fuse expires or its health reaches zero. */
+export const MINE_BLINK_SECONDS = 1;
 /** Ground movement and airborne height are separate; only landing can hit with a lobbed shot. */
 export function projectilePose(p: { hero?: HeroId; kind: ProjectileKind; x: number; y: number; vx: number; vy: number; elapsed: number; duration: number; arcHeight: number }): { x: number; y: number; angle: number } {
     const t = Math.max(0, Math.min(1, p.elapsed / p.duration));

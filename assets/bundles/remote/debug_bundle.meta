@@ -1,0 +1,14 @@
+{
+  "ver": "1.2.0",
+  "importer": "directory",
+  "imported": true,
+  "uuid": "8c01d203-3b0c-4900-82e9-e147ddced715",
+  "files": [],
+  "subMetas": {},
+  "userData": {
+    "isBundle": true,
+    "bundleName": "debug_bundle",
+    "priority": 4,
+    "bundleConfigID": "remote-content"
+  }
+}

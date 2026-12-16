@@ -3,7 +3,7 @@ import { ViewNodes } from '../../../ui/binding/ViewNodes';
 import { HeroId } from '../../../model/battle/types';
 import { heroCardTier, heroStats } from '../../../model/hero/HeroProgress';
 import { AudioService } from '../../../audio/AudioService';
-export type BattleCardFrames = Partial<Record<1 | 2 | 3, SpriteFrame>>;
+export type BattleCardFrames = Partial<Record<1 | 2 | 3 | 4, SpriteFrame>>;
 @_decorator.ccclass('BattleCardView')
 export class BattleCardView extends Component {
     private ui?: ViewNodes;

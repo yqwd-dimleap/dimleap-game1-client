@@ -7,6 +7,8 @@ import { BATTLE_VISUAL_SCALE } from '../../../model/config/BattleVisualScale';
 const { ccclass } = _decorator;
 
 const HIT_FADE_SECONDS = .7;
+const MINE_BLINK_MIN_OPACITY = 72;
+const MINE_BLINK_TOGGLES_PER_SECOND = 8;
 
 @ccclass('TroopSpineView')
 export class TroopSpineView extends Component {
@@ -19,13 +21,14 @@ export class TroopSpineView extends Component {
     private clipScale = 1;
     private current = '';
     private held = false;
+    private blinking = false;
     private direction = 1;
     private turnDirection = 0;
     private turnSeconds = 0;
     private turnDistance = 0;
     private hero?: HeroId;
     private team?: Team;
-    private requested: 'idle' | 'walk' | 'attack' = 'idle';
+    private requested: 'idle' | 'walk' | 'born' | 'attack' = 'idle';
     private requestedDuration?: number;
     private cached = false;
     private batched = true;
@@ -39,6 +42,11 @@ export class TroopSpineView extends Component {
     applyDisplayScale(): void {
         const scale = this.displayRole === 'token' ? BATTLE_VISUAL_SCALE.tokenTroop : BATTLE_VISUAL_SCALE.combatTroop;
         this.node.setScale(scale * this.arrivalScale, scale * this.arrivalScale, 1);
+    }
+    setupTopY(): number {
+        const bounds = (this.skeleton?.skeletonData?.skeletonJson as any)?.skeleton;
+        if (!bounds || !Number.isFinite(bounds.y) || !Number.isFinite(bounds.height)) return this.node.position.y;
+        return this.node.position.y + (bounds.y + bounds.height) * Math.abs(this.node.scale.y);
     }
     setArrivalScale(scale: number): void { this.arrivalScale = scale; this.applyDisplayScale(); }
     onEnable(): void {
@@ -94,7 +102,7 @@ export class TroopSpineView extends Component {
         this.turnSeconds += dt; this.turnDistance += Math.abs(deltaX);
         if (this.turnSeconds + 1e-6 >= .12 && this.turnDistance >= 4) this.setFacing(candidate);
     }
-    play(requested: 'idle' | 'walk' | 'attack', duration?: number, restart = false): void {
+    play(requested: 'idle' | 'walk' | 'born' | 'attack', duration?: number, restart = false): void {
         if (this.dying) return;
         this.requested = requested; this.requestedDuration = duration;
         this.held = false;
@@ -132,13 +140,27 @@ export class TroopSpineView extends Component {
             this.skeleton.setMix(previous, animation, Math.min(.06, (duration ?? .3) * .2) * this.clipScale);
         }
         this.current = animation;
-        const entry = this.skeleton.setAnimation(0, animation, requested !== 'attack');
+        const looping = requested === 'idle' || requested === 'walk';
+        const entry = this.skeleton.setAnimation(0, animation, looping);
         if (walkingTurn && entry && clip) entry.trackTime = phase * clip.duration;
-        if (requested === 'attack') this.playAttackEffect(animation); else this.clearAttackEffect();
+        const effectClip = this.effectClip(requested, animation);
+        if (effectClip) this.playStateEffect(effectClip, animation, requested);
+        else this.clearAttackEffect();
     }
-    private playAttackEffect(animation: string): void {
+    private effectClip(requested: 'idle' | 'walk' | 'born' | 'attack', animation: string): string | undefined {
+        if (requested === 'idle') return undefined;
         const data = this.assets.attackEffect(this.hero!);
-        if (!data) return;
+        if (!data) return undefined;
+        const has = (name: string): boolean => !!data.getRuntimeData()?.findAnimation(name);
+        if (has(animation)) return animation;
+        if (has(requested)) return requested;
+        if (requested === 'attack' && has('attack')) return 'attack';
+        return undefined;
+    }
+    private playStateEffect(clip: string, bodyAnimation: string,
+        requested: 'idle' | 'walk' | 'born' | 'attack'): void {
+        const data = this.assets.attackEffect(this.hero!);
+        if (!data) { this.clearAttackEffect(); return; }
         if (!this.attackFx) {
             const node = new Node('AttackEffect'); node.layer = this.node.layer;
             this.node.addChild(node); node.addComponent(UITransform);
@@ -147,17 +169,33 @@ export class TroopSpineView extends Component {
         }
         const fx = this.attackFx; fx.node.active = true;
         if (fx.skeletonData !== data) fx.skeletonData = data;
-        fx.setCompleteListener(() => { if (isValid(fx.node, true)) fx.node.active = false; });
-        const clip = fx.findAnimation(animation) ? animation : 'attack';
+        const looping = requested === 'walk';
+        fx.setCompleteListener(() => { if (!looping && isValid(fx.node, true)) fx.node.active = false; });
         // Liu Bei has one symmetric effect; only directional artwork with a missing left variant mirrors.
-        fx.node.setScale(animation.endsWith('2') && clip !== animation ? -1 : 1, 1, 1);
-        fx.timeScale = this.clipScale * this.speed; fx.setAnimation(0, clip, false);
+        fx.node.setScale(bodyAnimation.endsWith('2') && clip !== bodyAnimation ? -1 : 1, 1, 1);
+        fx.timeScale = this.clipScale * this.speed; fx.setAnimation(0, clip, looping);
     }
     private clearAttackEffect(): void {
         if (isValid(this.attackFx, true)) { this.attackFx!.clearTracks(); this.attackFx!.node.active = false; }
     }
+    setMineBlink(remaining?: number): void {
+        if (!(remaining && remaining > 0)) {
+            if (!this.blinking) return;
+            this.blinking = false;
+            this.hitFade = 0;
+            if (this.opacity) this.opacity.opacity = 255;
+            return;
+        }
+        const opacity = this.getComponent(UIOpacity) ?? this.addComponent(UIOpacity);
+        if (!opacity) return;
+        this.opacity = opacity;
+        this.blinking = true;
+        this.hitFade = 0;
+        const dim = Math.floor(remaining * MINE_BLINK_TOGGLES_PER_SECOND) % 2 === 1;
+        opacity.opacity = dim ? MINE_BLINK_MIN_OPACITY : 255;
+    }
     playHit(minimumOpacity = BATTLE_FEEDBACK.hitOpacity, restart = false): void {
-        if (this.dying || (!restart && this.hitFade > 0)) return;
+        if (this.dying || this.blinking || (!restart && this.hitFade > 0)) return;
         const opacity = this.getComponent(UIOpacity) ?? this.addComponent(UIOpacity);
         if (!opacity) return;
         this.opacity = opacity;
@@ -167,10 +205,11 @@ export class TroopSpineView extends Component {
     }
     private resetHitOpacity(): void {
         this.hitFade = 0;
+        this.blinking = false;
         if (this.opacity) this.opacity.opacity = 255;
     }
     update(dt: number): void {
-        if (this.hitFade <= 0 || !this.opacity) return;
+        if (this.blinking || this.hitFade <= 0 || !this.opacity) return;
         this.hitFade = Math.max(0, this.hitFade - dt * Math.max(0, this.speed));
         const progress = 1 - this.hitFade / HIT_FADE_SECONDS;
         const minimum = Math.round(this.hitMinOpacity * 255);
@@ -181,6 +220,12 @@ export class TroopSpineView extends Component {
             this.clearAttackEffect();
             this.resetHitOpacity();
             this.dying = true; this.held = false; this.clipScale = 1; this.current = '';
+            const mineExplosion = this.hero === 'dilei' ? this.skeleton?.findAnimation('hit') : undefined;
+            if (mineExplosion) {
+                this.skeleton.timeScale = this.speed;
+                this.skeleton.setAnimation(0, 'hit', false);
+                return mineExplosion.duration;
+            }
             this.skeleton.customMaterial = null;
             this.skeleton.setAnimationCacheMode(sp.Skeleton.AnimationCacheMode.SHARED_CACHE);
             this.skeleton.skeletonData = this.assets.death;

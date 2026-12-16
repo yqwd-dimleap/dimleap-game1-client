@@ -254,7 +254,8 @@ export class HeroCardView extends Component {
         // Locked cards stay clickable so the detail panel can offer fragment unlock.
         if (button) button.interactable = true;
         const portrait = this.ui.at('hero/hero_icon', Sprite); portrait.spriteFrame = icon; portrait.enabled = !!icon;
-        const fallback = this.ui.at('hero/hero_icon/Fallback', Label); fallback.string = ''; fallback.node.active = false;
+        const fallback = this.ui.at('hero/hero_icon/Fallback', Label);
+        fallback.string = icon ? '' : hero.name; fallback.node.active = !icon;
         this.ui.path('hero/name_bg').active = false;
         this.ui.at('hero/name_bg/name', Label).string = '';
         this.ui.at('hero/lv_bg/Label', Label).string = `Lv.${entry.level}`;

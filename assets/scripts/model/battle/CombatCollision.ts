@@ -10,6 +10,8 @@ export const UNIT_SPACING = 48;
 const ROUTE_CLEARANCE = 6;
 /** Prevent Box2D contact skin from turning a valid path step into a zero-length step. */
 const MOVEMENT_CLEARANCE = .75;
+/** Path legs and movement sweeps must use the same body clearance. */
+const PATH_RADIUS = UNIT_RADIUS + MOVEMENT_CLEARANCE;
 /** A walking unit that cannot make meaningful progress for this long is treated as stuck. */
 const STUCK_DISTANCE = 6;
 const STUCK_SECONDS = .8;
@@ -173,6 +175,12 @@ export function combatSpawn(preferred: Point, enemies: readonly Point[], bounds:
 
 function segmentClear(from: Point, to: Point, radius: number, obstacles: readonly CombatObstacle[]): boolean {
     return obstacles.every(obstacle => !segmentIntersectsObstacle(from, to, radius, obstacle));
+}
+
+/** Shared line-of-sight test for route planning and target selection. */
+export function combatPathClear(from: Point, to: Point, obstacles: readonly CombatObstacle[],
+    radius = PATH_RADIUS): boolean {
+    return segmentClear(from, to, radius, obstacles);
 }
 
 function navigationPoints(obstacles: readonly CombatObstacle[], radius: number, bounds: CombatBounds): Point[] {
@@ -371,7 +379,7 @@ function obstacleRoute(start: Point, goal: Point, bounds: CombatBounds, radius: 
 export function moveCombatUnits(units: readonly MovingUnit[], goals: ReadonlyMap<number, Point>, bounds: CombatBounds,
     steering?: Map<number, SteeringState>, dt = 1 / 30, startPositions?: ReadonlyMap<number, Point>,
     scratch: CombatMovementScratch = createCombatMovementScratch(),
-    obstacles: readonly CombatObstacle[] = []): void {
+    obstacles: readonly CombatObstacle[] = [], navigationTargets?: ReadonlyMap<number, Point>): void {
     let ordered: readonly MovingUnit[] = units;
     for (let i = 1; i < units.length; i++) if (units[i - 1].id > units[i].id) {
         ordered = [...units].sort((a, b) => a.id - b.id);
@@ -397,47 +405,50 @@ export function moveCombatUnits(units: readonly MovingUnit[], goals: ReadonlyMap
         const start = before.get(unit.id)!, goal = goals.get(unit.id);
         let next = start;
         if (goal) {
+            // A step goal is only a few pixels long. Routing against it makes the
+            // detour change sides whenever the target drifts, so plan against the
+            // actual combat destination and use the step goal solely for speed.
+            const destination = navigationTargets?.get(unit.id) ?? goal;
             const reach = UNIT_SPACING + 2 * maxStep + 1e-6;
             index[unit.team === 0 ? 1 : 0].rect(start.x - reach, start.y - reach, start.x + reach, start.y + reach, neighbours);
             let steer = goal;
             let advancedRoute = false;
             if (obstacles.length) {
                 let route = routes.get(unit.id);
-                // A live target moves every simulation tick. Rebuilding a visibility route
-                // as soon as its final goal drifts makes units alternate sides at long walls.
-                // Keep the committed detour until its final leg is reached.
-                if (route && route.index >= route.points.length - 1 &&
-                    segmentClear(start, goal, UNIT_RADIUS, obstacles)) {
+                const directClear = combatPathClear(start, destination, obstacles);
+                // Keep the committed side until the final leg. Re-evaluating the whole
+                // destination every tick can flip a living target between wall sides.
+                if (route && route.index >= route.points.length - 1 && directClear) {
                     routes.delete(unit.id);
                     route = undefined;
                 }
                 // Follow an in-progress detour to its far-side clearance point. Rechecking
                 // only the next short step can look clear while the body is still hugging
                 // a blocker, which caused units to alternate directions at fence corners.
-                if (!route && !segmentClear(start, goal, UNIT_RADIUS, obstacles)) {
+                if (!route && !directClear) {
                     route = {
-                        points: obstacleRoute(start, goal, bounds, UNIT_RADIUS, obstacles),
+                        points: obstacleRoute(start, destination, bounds, PATH_RADIUS, obstacles),
                         index: 0,
                     };
                     routes.set(unit.id, route);
                 }
                 if (route) {
                     const endpoint = route.points[route.points.length - 1];
-                    if (segmentClear(endpoint, goal, UNIT_RADIUS, obstacles)) {
-                        endpoint.x = goal.x;
-                        endpoint.y = goal.y;
+                    if (segmentClear(endpoint, destination, PATH_RADIUS, obstacles)) {
+                        endpoint.x = destination.x;
+                        endpoint.y = destination.y;
                     }
                     // Advance only when the shortcut to the next leg is itself clear.
                     // Skipping a corner by raw proximity can cut through the expanded edge.
                     while (route.index < route.points.length - 1) {
                         const waypoint = route.points[route.index];
                         const following = route.points[route.index + 1];
-                        const reached = Math.hypot(start.x - waypoint.x, start.y - waypoint.y) <= 6;
-                        if (!reached || !segmentClear(start, following, UNIT_RADIUS, obstacles)) break;
+                        const reached = Math.hypot(start.x - waypoint.x, start.y - waypoint.y) <= 8;
+                        if (!reached || !segmentClear(start, following, PATH_RADIUS, obstacles)) break;
                         route.index++;
                         advancedRoute = true;
                     }
-                    steer = route.points[route.index] ?? goal;
+                    steer = route.points[route.index] ?? destination;
                     if (route.index >= route.points.length) routes.delete(unit.id);
                 }
             }
@@ -524,7 +535,29 @@ export function moveCombatUnits(units: readonly MovingUnit[], goals: ReadonlyMap
                         return true;
                     };
                     let recovery: Point | null = null, recoveryScore = Infinity;
+                    // At an obstacle, the local nudge is what makes units slide left
+                    // and right. Rebuild the committed route first and only fall back
+                    // to a local escape when no obstacle-aware detour can start.
+                    if (obstacles.length && !combatPathClear(start, destination, obstacles)) {
+                        routes.delete(unit.id);
+                        const replanned = obstacleRoute(start, destination, bounds,
+                            PATH_RADIUS + ROUTE_CLEARANCE, obstacles);
+                        const waypoint = replanned[0];
+                        if (waypoint) {
+                            const dx = waypoint.x - start.x, dy = waypoint.y - start.y;
+                            const length = Math.hypot(dx, dy);
+                            const candidate = length <= requestedLength ? waypoint : {
+                                x: start.x + dx / length * requestedLength,
+                                y: start.y + dy / length * requestedLength,
+                            };
+                            if (clearCandidate(candidate)) {
+                                recovery = candidate;
+                                routes.set(unit.id, { points: replanned, index: 0 });
+                            }
+                        }
+                    }
                     for (const distance of [UNIT_RADIUS / 2, UNIT_RADIUS, UNIT_RADIUS + 8, UNIT_SPACING]) {
+                        if (recovery) break;
                         for (let i = 0; i < 24; i++) {
                             const angle = i * Math.PI / 12;
                             const candidate = {
@@ -542,8 +575,7 @@ export function moveCombatUnits(units: readonly MovingUnit[], goals: ReadonlyMap
                     }
                     if (recovery) {
                         next = recovery;
-                        routes.delete(unit.id);
-                        state.side = state.side === 0 ? (unit.id % 2 === 0 ? 1 : -1) : -state.side;
+                        state.side = 0;
                         state.blockedFor = 0;
                     }
                 }

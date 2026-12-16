@@ -10,6 +10,7 @@ export const BUNDLES = {
     combatHeroes: 'combat_heroes',
     seasonContent: 'season_content',
     audio: 'audio_bundle',
+    debug: 'debug_bundle',
 } as const;
 
 export type BundleName = typeof BUNDLES[keyof typeof BUNDLES];

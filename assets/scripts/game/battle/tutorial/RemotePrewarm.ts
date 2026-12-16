@@ -135,8 +135,9 @@ export class RemoteContentPrewarm {
         const paths = Array.from(new Set(HERO_IDS
             .map(id => HERO_ICON_PATHS[id])
             .filter((path): path is string => !!path)));
-        // Tier 1 is local in ui_bundle; only tiers 2/3 need a remote cache entry here.
-        paths.push('textures/view/card_2/spriteFrame', 'textures/view/card_3/spriteFrame');
+        // Collection and battle cards cover all four authored hero tiers.
+        paths.push('textures/view/card_1/spriteFrame', 'textures/view/card_2/spriteFrame',
+            'textures/view/card_3/spriteFrame', 'textures/view/card_4/spriteFrame');
         const started = Date.now();
         const loaded = await this.preloadBatches(
             app, BUNDLES.heroes, paths, SpriteFrame, shouldRun, ASSET_BATCH_SIZE,

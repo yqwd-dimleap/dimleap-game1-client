@@ -27,7 +27,7 @@ import { assertCompatibleVersion, CLIENT_VERSION } from '../model/config/BuildIn
 import { SeasonStore } from '../model/season/SeasonStore';
 import { PlayerProfile, validatePlayerProfile } from '../model/player/PlayerProfile';
 import { parsePlayerNickname } from '../model/player/PlayerNickname';
-import { HERO_IDS, HeroId } from '../model/config/PrototypeConfig';
+import { HERO_IDS, HeroId, isDeployableHero } from '../model/config/PrototypeConfig';
 import { TutorialStateStore } from '../core/TutorialState';
 import { DEBUG } from 'cc/env';
 import { AudioService } from '../audio/AudioService';
@@ -469,12 +469,9 @@ export class GameApp {
         };
         for (const id of HERO_IDS) {
             const entry = heroes[id];
-            if (!entry) throw new Error(`云端英雄数据缺少 ${id}`);
-            cloudProfile.heroes[id] = {
-                level: entry.level,
-                shards: entry.shards,
-                unlocked: entry.unlocked,
-            };
+            cloudProfile.heroes[id] = entry
+                ? { level: entry.level, shards: entry.shards, unlocked: entry.unlocked }
+                : { level: 1, shards: 0, unlocked: isDeployableHero(id) };
         }
         this.heroes.applyCloud(cloudProfile);
         this.seasons.invalidate();

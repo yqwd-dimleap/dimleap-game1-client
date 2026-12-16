@@ -48,6 +48,12 @@ export const AUDIO_CLIPS = {
     archerAttackOne: 'archer_attack_1', // 局数结算逐箭生成
     roudVs: 'roud_vs',                  // 局数结算射箭
     wingSwing: 'wing_swing_normal',     // 翅膀挥动（旋风类攻击）
+    cikeAttack: 'cike_attack',          // 刺客攻击
+    cikeTeleport: 'cike_chuansong',     // 刺客传送（walk → born）
+    dileiExplosion: 'dilei_baozha',     // 地雷爆炸
+    huotongbingAttack: 'huotongbing_attack', // 火统兵攻击
+    jiantalouAttack: 'jiantalou_attack', // 箭塔楼攻击
+    xiangbingAttack: 'xiangbing_attack', // 象兵攻击
 
     // —— 音乐 ——
     musicMenu: 'Music_Menu',            // 大厅/菜单 BGM（循环）
@@ -113,6 +119,12 @@ export const AUDIO_CUES = {
     roudVs: [AUDIO_CLIPS.roudVs],                              // 局数结算射箭
     attackWhoosh: [...WHOOSH, AUDIO_CLIPS.wingSwing],         // 法术/旋风类挥击
     attackShoot: [...WYRM_SHOOT, AUDIO_CLIPS.resolutionShot], // 投射物攻击
+    attackCike: [AUDIO_CLIPS.cikeAttack],                     // 刺客攻击
+    attackJiantalou: [AUDIO_CLIPS.jiantalouAttack],           // 箭塔楼攻击
+    attackHuotongbing: [AUDIO_CLIPS.huotongbingAttack],       // 火统兵攻击
+    attackXiangbing: [AUDIO_CLIPS.xiangbingAttack],           // 象兵攻击
+    cikeTeleport: [AUDIO_CLIPS.cikeTeleport],                 // 刺客传送
+    dileiExplosion: [AUDIO_CLIPS.dileiExplosion],             // 地雷爆炸
     impact: IMPACT,                                           // 普通命中
     explode: EXPLODE,                                         // 爆炸命中（溅射/火系）
     coinMultiple: ['Collect_Coin_Multiple'] as const,         // 一次性大量金币

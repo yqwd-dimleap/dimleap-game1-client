@@ -1,5 +1,6 @@
 import { GameTables } from '../config/GameTables';
 import { HeroDefinition, HeroId, HEROES, HERO_IDS, DEPLOYABLE_HERO_IDS, isDeployableHero, setHeroUnlockAllOverride, heroRange, Deployment, Zone, ZONES, bonusAt } from '../config/PrototypeConfig';
+import { MAX_ZONE_BONUS } from '../battle/BattleMap';
 import { sys } from 'cc';
 
 export const STARTER_LINEUP: HeroId[] = ['swordsman', 'archer', 'shield', 'cavalry'];
@@ -34,19 +35,44 @@ export function heroStats(id: HeroId, level = 1, arena?: { width: number; height
     const growth = heroGrowth(id, level), base = HEROES[id];
     return { ...base, range: heroRange(base, arena), hp: base.hp + growth.hp, damage: base.damage + growth.damage };
 }
+/**
+ * Effective per-unit stats after standing on a supply zone. Positive stats scale
+ * with their own bonus column; attack wait is an interval, so it shrinks instead.
+ */
+export function heroStatsWithZoneBonus(id: HeroId, level = 1, zoneBonus = 0,
+    arena?: { width: number; height: number }): HeroDefinition {
+    const base = heroStats(id, level, arena);
+    const stacks = Number.isFinite(zoneBonus)
+        ? Math.max(0, Math.min(MAX_ZONE_BONUS, Math.floor(zoneBonus)))
+        : 0;
+    if (stacks === 0) return base;
+    const row = GameTables.current.hero(id);
+    const increase = (value: number, ratio: number): number => value * ratio * stacks;
+    return {
+        ...base,
+        hp: base.hp + increase(base.hp, row.hp_bonus),
+        damage: base.damage + increase(base.damage, row.attack_bonus),
+        speed: base.speed + increase(base.speed, row.move_speed_px_s_bonus),
+        attackRate: base.attackRate + increase(base.attackRate, row.attack_rate_s_bonus),
+        attackWait: Math.max(0, base.attackWait - increase(base.attackWait, row.attack_wait_s_bonus)),
+        range: base.range + increase(base.range, row.attack_range_px_bonus),
+    };
+}
 export function upgradeCost(level: number): { coins: number; shards: number } {
     const row = GameTables.current.level(level);
     return { coins: row.next_level_gold, shards: row.next_level_fragments };
 }
 export function unlockCost(id: HeroId): number { return GameTables.current.hero(id).unlock_fragments; }
-export function heroCardTier(id: HeroId): 1 | 2 | 3 {
+export function heroCardTier(id: HeroId): 1 | 2 | 3 | 4 {
     const tier = GameTables.current.hero(id).tier;
-    if (tier !== 1 && tier !== 2 && tier !== 3) throw new Error(`Unsupported hero card tier: ${id}/${tier}`);
+    if (tier !== 1 && tier !== 2 && tier !== 3 && tier !== 4)
+        throw new Error(`Unsupported hero card tier: ${id}/${tier}`);
     return tier;
 }
 /** Card readiness describes fragments only. Actual cloud actions still validate both currencies. */
 export function heroCardState(id: HeroId, entry: HeroProgress, unlocked = entry.unlocked): {
-    tier: 1 | 2 | 3; frame: 0 | 1 | 2 | 3; unlocked: boolean; max: boolean; ready: boolean; required: number; progress: number;
+    tier: 1 | 2 | 3 | 4; frame: 0 | 1 | 2 | 3 | 4; unlocked: boolean; max: boolean;
+    ready: boolean; required: number; progress: number;
 } {
     const tier = heroCardTier(id);
     const max = !GameTables.current.canUpgrade(entry.level);
@@ -56,7 +82,9 @@ export function heroCardState(id: HeroId, entry: HeroProgress, unlocked = entry.
         progress: required > 0 ? Math.max(0, Math.min(1, entry.shards / required)) : 1 };
 }
 export function deploymentTroopCount(token: Deployment, zones: readonly Zone[] = ZONES, radius = 0, minOverlap = 0): number {
-    return heroStats(token.hero, token.level).count + bonusAt(token, zones, radius, minOverlap);
+    const zoneBonus = bonusAt(token, zones, radius, minOverlap);
+    return heroStats(token.hero, token.level).count +
+        GameTables.current.hero(token.hero).initial_count_bonus * zoneBonus;
 }
 function defaults(): HeroProfile {
     const heroes = {} as Record<HeroId, HeroProgress>;

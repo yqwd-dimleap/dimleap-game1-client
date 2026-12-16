@@ -8,8 +8,8 @@ const GLOW_COLOR = new Vec4(.58, 1, .38, .78);
 @ccclass('BattleZone')
 export class BattleZone extends Component {
     @property id = '';
-    /** Actual troops added by this zone; the artwork may show more decorative "+" marks. */
-    @property({ tooltip: '实际增加兵数，范围 1～3；图片中的加号仅用于视觉表达，不必与数量一致。' })
+    /** Supply-zone level; the artwork may show more decorative "+" marks. */
+    @property({ tooltip: '增益区等级 1～3，决定兵种数量与各项属性加成；图片中的加号仅用于视觉表达。' })
     bonus = 0;
     @property({ type: [Vec2], tooltip: '图片轮廓，中心为(0,0)，边缘约为±0.5；只用于增益判定。' })
     outline: Vec2[] = [];

@@ -27,8 +27,6 @@ export interface DeploymentPorts {
     launch(token: TokenBody, shot: Shot): void;
     reinforce(point: Point): void;
     prepareTurn(): void;
-    showCannotTurn(team: Team): void;
-    hideCannotTurn(): void;
     introReady(): boolean;
     clockPaused(): boolean;
     shotSettled(bonuses: readonly [number, number]): void;
@@ -53,7 +51,6 @@ export class DeploymentController {
         } else if (this.state.phase === 'cannot-turn') {
             this.state.timer += dt;
             if (this.ports.introReady()) {
-                this.ports.hideCannotTurn();
                 const next = this.nextPlayableTeam();
                 if (next === null) { this.endDeployment(); return true; }
                 this.state.turn = next;
@@ -142,7 +139,7 @@ export class DeploymentController {
     }
     prepareTurn(): void {
         this.discardPending();
-        this.ports.clearAim(); this.ports.hideCannotTurn();
+        this.ports.clearAim();
         this.state.selected = null; this.state.lastBotPlan = null;
         this.state.quiet = 0; this.state.timer = 0;
         if (this.state.mode === 'lab' && this.state.tokens.length >= RULES.labTokenLimit) {
@@ -190,7 +187,7 @@ export class DeploymentController {
     }
     prepareCardSelection(): void {
         this.discardPending();
-        this.ports.clearAim(); this.ports.hideCannotTurn();
+        this.ports.clearAim();
         this.state.hand = [];
         this.state.enemyHand = [];
         this.state.draftCards = Array.from({ length: 6 }, () => null);
@@ -201,6 +198,8 @@ export class DeploymentController {
         this.state.quiet = 0;
         this.state.blueDraftCostsCommitted = false;
         this.state.cardSelectionPointsClaimed = false;
+        this.state.cardSelectionFreeRerollUsed = false;
+        this.state.cardSelectionPointBonus = Math.floor(this.state.budget.maximum[0] / 2);
         this.state.turnRemaining = TURN_DURATION_SECONDS;
         this.state.draftCandidates = this.drawCandidates();
         this.state.phase = 'card-selection';
@@ -223,8 +222,16 @@ export class DeploymentController {
         this.state.draftCandidates = this.drawCandidates();
         this.ports.refreshHud();
     }
-    addCardSelectionPoints(points = 4): void {
-        if (this.state.phase !== 'card-selection') return;
+    useFreeCardReroll(): boolean {
+        if (this.state.phase !== 'card-selection' || this.state.cardSelectionAdPending ||
+            this.state.cardSelectionFreeRerollUsed) return false;
+        this.state.cardSelectionFreeRerollUsed = true;
+        this.state.draftCandidates = this.drawCandidates();
+        this.ports.refreshHud();
+        return true;
+    }
+    addCardSelectionPoints(points = this.state.cardSelectionPointBonus): void {
+        if (this.state.phase !== 'card-selection' || points <= 0) return;
         this.state.budget.addPoints(0, points);
         this.ports.refreshHud();
     }
@@ -234,10 +241,10 @@ export class DeploymentController {
         this.ports.refreshHud();
         return true;
     }
-    finishCardSelection(): boolean {
+    finishCardSelection(autoSelect = true): boolean {
         if (this.state.phase !== 'card-selection') return false;
         let selectedCount = this.state.draftCards.filter(Boolean).length;
-        if (!selectedCount) {
+        if (!selectedCount && autoSelect) {
             for (const [index, unlocked] of this.state.draftCardUnlocks.entries()) {
                 if (!unlocked || !this.state.draftCandidates.length || selectedCount >= 2) continue;
                 while (this.state.draftCandidates.length) {
@@ -277,7 +284,6 @@ export class DeploymentController {
     private cannotTurn(): void {
         if (this.state.mode !== 'battle') this.state.hand = [];
         this.state.phase = 'cannot-turn';
-        this.ports.showCannotTurn(this.state.turn);
         this.ports.refreshHud();
     }
     availableCards(): HeroId[] {
@@ -319,7 +325,6 @@ export class DeploymentController {
             : this.state.budget.available(1).length > 0;
     }
     endDeployment(): void {
-        this.ports.hideCannotTurn();
         this.state.phase = 'transition'; this.state.timer = 0;
         this.ports.label('status', '双方已无可部署卡牌 · 准备转化部队'); this.ports.refreshHud();
     }
@@ -345,7 +350,7 @@ export class DeploymentController {
         this.state.phase = 'settling'; this.state.timer = 0; this.state.quiet = 0;
         this.state.shotDeadline = shotWaitLimit(this.movingSpeedEnvelope());
         this.ports.label('status', `${this.state.turn === 0 ? '蓝方' : '红方'}投掷 · 等待停稳`);
-        this.ports.label('guide', `发射力度 ${Math.round(shot.power * 100)}% · 离区即减兵，每个底座停稳后独立增兵`);
+        this.ports.label('guide', `发射力度 ${Math.round(shot.power * 100)}% · 离区即减兵，每个底座停稳后独立结算增益`);
         this.ports.refreshHud();
     }
     movingSpeedEnvelope(): number {
@@ -381,10 +386,10 @@ export class DeploymentController {
         const bonuses = [0, 0];
         for (const token of snapshot)
             bonuses[token.team] += bonusAt(token, this.state.zones, RULES.tokenRadius, RULES.zoneContactDepth);
-        this.state.latestOutcome = `停稳：蓝方 +${bonuses[0]}，红方 +${bonuses[1]}`;
+        this.state.latestOutcome = `停稳：蓝方 增益×${bonuses[0]}，红方 增益×${bonuses[1]}`;
         this.ports.shotSettled(bonuses as [number, number]);
         if (DEBUG) console.info('[Prototype] settled', JSON.stringify(this.ports.snapshot()));
-        this.ports.label('guide', `${this.state.latestOutcome} · 底座接触增益区即可占领`);
+        this.ports.label('guide', `${this.state.latestOutcome} · 增益区同时提升兵数与属性`);
         this.state.turn = this.state.turn === 0 ? 1 : 0;
         this.ports.prepareTurn();
     }

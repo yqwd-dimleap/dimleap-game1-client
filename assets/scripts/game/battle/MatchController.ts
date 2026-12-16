@@ -93,10 +93,6 @@ export class MatchController extends Component {
             this.deploymentFx?.reinforce(point);
         },
         prepareTurn: () => this.prepareTurn(), snapshot: () => this.getSnapshot(),
-        showCannotTurn: team => {
-            // AudioService.play('outOfMana', .7, 160);
-            this.hud.showCannotTurn(team);
-        }, hideCannotTurn: () => this.hud.hideCannotTurn(),
         shotSettled: bonuses => { if (this.tutorialStage === 'shoot' && bonuses[0] > 0) this.finishTutorialGuide(); },
         turnCountdown: (team, remaining, total) => this.hud.countdown(team, remaining, total),
         hideTurnCountdown: () => this.hud.hideCountdown(),
@@ -337,13 +333,21 @@ export class MatchController extends Component {
                 app.heroes.snapshot().lineup.filter((id): id is HeroId => !!id);
             const icons: Partial<Record<HeroId, SpriteFrame>> = {};
             await Promise.all([this.troopAssets.load(resources, HERO_IDS), ...lineup.map(async id => {
-                if (HERO_ICON_PATHS[id]) icons[id] = await resources.load(BUNDLES.heroes, HERO_ICON_PATHS[id]!, SpriteFrame, undefined, 'normal');
+                const path = HERO_ICON_PATHS[id];
+                if (!path) return;
+                try {
+                    icons[id] = await resources.load(BUNDLES.heroes, path, SpriteFrame, undefined, 'normal');
+                } catch (error) {
+                    console.warn(`[Battle] portrait unavailable for ${id}; using card fallback`, error);
+                }
             })]);
-            const loadedFrames = await Promise.all(([1, 2, 3] as const).map(frame =>
+            const loadedFrames = await Promise.all(([1, 2, 3, 4] as const).map(frame =>
                 resources.load(BUNDLES.battleRuntime, `textures/card/card_${frame}/spriteFrame`,
                     SpriteFrame, undefined, 'normal')));
             if (!isValid(this, true) || this.leaving) return;
-            const cardFrames: BattleCardFrames = { 1: loadedFrames[0], 2: loadedFrames[1], 3: loadedFrames[2] };
+            const cardFrames: BattleCardFrames = {
+                1: loadedFrames[0], 2: loadedFrames[1], 3: loadedFrames[2], 4: loadedFrames[3],
+            };
             this.world.slingshot(0).bind(this.troopAssets.launchers[0]);
             this.world.slingshot(1).bind(this.troopAssets.launchers[1]);
             this.arrows = new ArrowProjectiles(this.world.effects, arrowPrefab, this.troopAssets);
@@ -362,7 +366,8 @@ export class MatchController extends Component {
             this.hand.initialize({
                 selectCandidate: hero => this.deploymentFlow.selectCardCandidate(hero),
                 watchRewarded: (action, cardIndex) => this.watchDraftReward(action, cardIndex),
-                startBattle: () => this.finishCardSelection(),
+                freeReroll: () => { this.deploymentFlow.useFreeCardReroll(); },
+                startBattle: () => this.finishCardSelection(false),
             }, cardPrefab, icons, cardFrames);
             // refreshHud owns visibility; keep the authored panel hidden during VS and round intros.
             handRoot.active = false;
@@ -567,6 +572,8 @@ export class MatchController extends Component {
         this.session.activeCardIndex = 0;
         this.session.cardSelectionAdPending = false;
         this.session.cardSelectionPointsClaimed = false;
+        this.session.cardSelectionFreeRerollUsed = false;
+        this.session.cardSelectionPointBonus = Math.floor(actionPoints / 2);
         this.session.blueDraftCostsCommitted = false;
         this.session.mode = mode; this.session.turn = startingTeam; this.session.phase = 'overview'; this.session.timer = 0;
         AudioService.stopMusic();
@@ -700,9 +707,13 @@ export class MatchController extends Component {
         this.deploymentFlow.selectHandIndex(index);
         this.refreshHud();
     }
-    private finishCardSelection(): void {
-        if (this.session.cardSelectionAdPending) return;
-        if (this.deploymentFlow.finishCardSelection()) {
+    private finishCardSelection(autoSelect = true): void {
+        if (this.session.phase !== 'card-selection' || this.session.cardSelectionAdPending) return;
+        if (!autoSelect && !this.session.draftCards.some(Boolean)) {
+            ToastService.show('请选择卡牌后开始战斗');
+            return;
+        }
+        if (this.deploymentFlow.finishCardSelection(autoSelect)) {
             if (GameApp.instance.isTutorialBattle && this.session.turn === 0) this.beginTutorialShoot();
             this.refreshHud();
         }
@@ -715,7 +726,7 @@ export class MatchController extends Component {
             const completed = await GameApp.instance.showRewardedAd();
             if (completed && this.session.phase === 'card-selection') {
                 if (action === 'points') {
-                    this.deploymentFlow.addCardSelectionPoints(4);
+                    this.deploymentFlow.addCardSelectionPoints();
                     this.session.cardSelectionPointsClaimed = true;
                 }
                 else if (action === 'reroll') this.deploymentFlow.rerollCardCandidates();
@@ -831,7 +842,8 @@ export class MatchController extends Component {
                 this.arrows?.impact(events, elapsed);
                 for (const event of events) {
                     if (event.phase === 'attack') AudioService.playHeroAttack(event.hero);
-                    if (event.phase === 'impact') {
+                    else if (event.phase === 'teleport') AudioService.playHeroTeleport(event.hero);
+                    else if (event.phase === 'impact') {
                         AudioService.playImpact(event.hero, event.splash);
                         this.effects.push({ ...event, life: .18 });
                     }
@@ -891,7 +903,7 @@ export class MatchController extends Component {
         UnitView.sortByDepth(this.views.values(), false, this.depthScratch);
         this.session.phase = 'combat'; this.combatRunner.accumulator = 0;
         this.syncVisualSpeed();
-        this.label('status', '自动战斗 · 落点决定站位，增益增加兵数');
+        this.label('status', '自动战斗 · 落点决定站位，增益提升兵数与属性');
         this.label('guide', '近战接敌 / 弓兵抛射');
         this.refreshHud();
     }
@@ -1124,7 +1136,8 @@ export class MatchController extends Component {
             this.hand?.refreshDraft(this.session.draftCandidates, this.session.draftCards,
                 this.session.draftCardUnlocks, this.levels, this.session.budget.remaining[0],
                 this.session.budget.maximum[0], this.session.budget.remaining[0],
-                this.session.cardSelectionAdPending, this.session.cardSelectionPointsClaimed);
+                this.session.cardSelectionAdPending, this.session.cardSelectionPointsClaimed,
+                this.session.cardSelectionFreeRerollUsed, this.session.cardSelectionPointBonus);
         } else {
             this.hand?.hide();
         }
@@ -1167,6 +1180,8 @@ export class MatchController extends Component {
             draftCardUnlocks: this.session.draftCardUnlocks, activeCardIndex: this.session.activeCardIndex,
             cardSelectionAdPending: this.session.cardSelectionAdPending,
             cardSelectionPointsClaimed: this.session.cardSelectionPointsClaimed,
+            cardSelectionFreeRerollUsed: this.session.cardSelectionFreeRerollUsed,
+            cardSelectionPointBonus: this.session.cardSelectionPointBonus,
             mode: this.session.mode, phase: this.session.phase, turn: this.session.turn, selected: this.session.selected,
             series: { round: this.series.currentRound, startingTeam: this.series.startingTeam, score: this.series.score, lives: this.series.lives, complete: this.series.complete, winner: this.series.winner },
             used: this.session.budget.used.map(h => h.slice()), actionPoints: this.session.budget.remaining.slice(),

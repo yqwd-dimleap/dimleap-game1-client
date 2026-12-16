@@ -1,0 +1,91 @@
+B_cike_tx.png
+size:300,572
+filter:Linear,Linear
+pma:true
+scale:0.5
+tx/0_00000
+bounds:188,72,86,35
+offsets:10,8,103,50
+tx/0_00001
+bounds:2,108,88,38
+offsets:8,6,103,50
+tx/0_00002
+bounds:97,161,93,45
+offsets:3,5,103,50
+tx/0_00003
+bounds:255,475,94,42
+offsets:1,5,103,50
+rotate:90
+tx/0_00005
+bounds:241,26,54,44
+offsets:0,4,103,50
+tx/1_00001
+bounds:2,525,129,44
+offsets:0,30,129,101
+tx/bmz_skill_jianshe_75
+bounds:91,19,83,52
+offsets:30,10,135,88
+tx/bmz_skill_jianshe_77
+bounds:244,362,111,54
+offsets:12,13,135,88
+rotate:90
+tx/bmz_skill_jianshe_79
+bounds:121,381,115,62
+offsets:10,9,135,88
+tx/bmz_skill_jianshe_81
+bounds:2,388,117,65
+offsets:9,7,135,88
+tx/bmz_skill_jianshe_83
+bounds:2,455,119,68
+offsets:8,6,135,88
+tx/bmz_skill_jianshe_85
+bounds:123,445,119,61
+offsets:8,14,135,88
+tx/bmz_skill_jianshe_87
+bounds:133,508,120,61
+offsets:7,15,135,88
+tx/bmz_skill_jianshe_89
+bounds:2,325,109,61
+offsets:7,15,135,88
+tx/da (1)
+bounds:2,46,60,87
+offsets:2,12,103,99
+rotate:90
+tx/da (2)
+bounds:192,109,72,92
+offsets:1,7,103,99
+rotate:90
+tx/da (3)
+bounds:99,208,82,95
+offsets:0,4,103,99
+rotate:90
+tx/da (4)
+bounds:113,292,87,98
+offsets:0,0,103,99
+rotate:90
+tx/da (5)
+bounds:196,183,81,93
+offsets:3,0,103,99
+rotate:90
+tx/da (6)
+bounds:176,28,63,42
+offsets:36,0,103,99
+tx/dao (1)
+bounds:2,2,65,42
+offsets:38,51,103,99
+tx/dao (2)
+bounds:97,73,89,86
+offsets:0,6,103,99
+tx/dao (3)
+bounds:2,148,93,86
+offsets:0,5,103,99
+tx/dao (4)
+bounds:2,236,95,87
+offsets:0,4,103,99
+tx/dao (5)
+bounds:213,266,94,83
+offsets:3,6,103,99
+rotate:90
+tx/dao (6)
+bounds:176,2,52,24
+offsets:24,17,103,99

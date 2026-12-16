@@ -1,0 +1,1 @@
+{"skeleton":{"hash":"MsfYeRnG9AM","spine":"4.2.43","x":-8.25,"y":-57.33,"width":16.5,"height":67.5},"bones":[{"name":"root","scaleX":0.5,"scaleY":0.5}],"slots":[{"name":"jian","bone":"root","attachment":"jian"}],"skins":[{"name":"default","attachments":{"jian":{"jian":{"y":-47.17,"width":33,"height":135}}}}],"animations":{"attack":{},"idle":{}}}

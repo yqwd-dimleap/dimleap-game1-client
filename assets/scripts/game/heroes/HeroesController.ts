@@ -10,6 +10,7 @@ import type { HeroCardArt } from '../../ui/heroes/HeroCardView';
 import { loadHeroCardFrame } from '../../ui/heroes/HeroCardFrame';
 import { BATTLE_TROOP_PATHS, combatBundleForAssetPath } from '../battle/BattleContent';
 import { HeroBattleGMPanel } from '../battle/presentation/HeroBattleGMPanel';
+import { GM_VISIBLE } from '../../core/Gm';
 import { GameApp } from '../GameApp';
 import { ToastService } from '../../ui/common/ToastService';
 
@@ -70,10 +71,11 @@ export class HeroesController extends Component {
             showRewardedAd: () => GameApp.instance.showRewardedAd(),
         }, modals);
         panel.setVisualAssets(presentation.icons, presentation.cardArt);
-        const heroGMButton = this.node.getChildByName('btn_hero_gm')?.getComponent(Button);
-        if (heroGMButton) {
-            heroGMButton.node.off(Button.EventType.CLICK, this.onHeroGMClick, this);
-            heroGMButton.node.on(Button.EventType.CLICK, this.onHeroGMClick, this);
+        const heroGMButtonNode = this.node.getChildByName('btn_hero_gm');
+        if (heroGMButtonNode) {
+            const heroGMButton = heroGMButtonNode.getComponent(Button);
+            heroGMButton?.node.off(Button.EventType.CLICK, this.onHeroGMClick, this);
+            heroGMButton?.node.on(Button.EventType.CLICK, this.onHeroGMClick, this);
         }
         // Interaction overlays are secondary to the visible roster and stay off the entry path.
         this.scheduleOnce(() => {
@@ -83,15 +85,19 @@ export class HeroesController extends Component {
     }
     private async openHeroGMPanel(): Promise<void> {
         if (this.heroGMOpening || (this.heroGMRoot && isValid(this.heroGMRoot, true))) return;
-        if (!this.heroGMPrefab) {
-            ToastService.show('英雄GM预制体未绑定');
+        if (!GM_VISIBLE) {
+            ToastService.show('GM 未开启');
             return;
         }
         this.heroGMOpening = true;
         const scope = GameApp.instance.res.createScope('hero-gm');
         let node: Node | undefined;
         try {
-            node = instantiate(this.heroGMPrefab);
+            if (!this.resources) throw new Error('Heroes page is no longer active');
+            const prefab = this.heroGMPrefab ?? await this.resources.load(
+                BUNDLES.debug, 'prefabs/HeroBattleGM', Prefab, undefined, 'normal');
+            if (this.disposed) throw new Error('Heroes page was destroyed while loading GM');
+            node = instantiate(prefab);
             this.heroGMRoot = node;
             this.heroGMScope = scope;
             const panel = node.getComponent(HeroBattleGMPanel);
@@ -102,6 +108,7 @@ export class HeroesController extends Component {
         } catch (error) {
             console.error('[Heroes] HeroBattleGM failed to open', error);
             if (node) this.releaseHeroGMPanel(node, true);
+            else scope.dispose();
             ToastService.show(`英雄GM打开失败：${error instanceof Error ? error.message : String(error)}`);
         } finally {
             this.heroGMOpening = false;
@@ -137,9 +144,9 @@ export class HeroesController extends Component {
     }
     private async loadCardArt(resources: ResourceScope): Promise<HeroCardArt> {
         const [frames, levels, names] = await Promise.all([
-            Promise.all(([0, 1, 2, 3] as const).map(frame => loadHeroCardFrame(resources, frame))),
-            Promise.all([1, 2, 3].map(tier => resources.load(BUNDLES.heroes, `textures/view/lv_bg_${tier}/spriteFrame`, SpriteFrame, undefined, 'background'))),
-            Promise.all([0, 1, 2, 3].map(tier => resources.load(BUNDLES.heroes, `textures/view/name_bg_${tier}/spriteFrame`, SpriteFrame, undefined, 'background'))),
+            Promise.all(([0, 1, 2, 3, 4] as const).map(frame => loadHeroCardFrame(resources, frame))),
+            Promise.all([1, 2, 3, 4].map(tier => resources.load(BUNDLES.heroes, `textures/view/lv_bg_${tier}/spriteFrame`, SpriteFrame, undefined, 'background'))),
+            Promise.all([0, 1, 2, 3, 4].map(tier => resources.load(BUNDLES.heroes, `textures/view/name_bg_${tier}/spriteFrame`, SpriteFrame, undefined, 'background'))),
         ]);
         return { frames, levels, names };
     }
@@ -151,8 +158,8 @@ export class HeroesController extends Component {
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true;
-        const heroGMButton = this.node.getChildByName('btn_hero_gm')?.getComponent(Button);
-        heroGMButton?.node.off(Button.EventType.CLICK, this.onHeroGMClick, this);
+        const heroGMButtonNode = this.node.getChildByName('btn_hero_gm');
+        heroGMButtonNode?.getComponent(Button)?.node.off(Button.EventType.CLICK, this.onHeroGMClick, this);
         if (this.heroGMRoot) this.releaseHeroGMPanel(this.heroGMRoot, true);
         this.panel?.destroy();
         this.panel = undefined;

@@ -35,7 +35,13 @@ const HERO_ATTACK_CUES: Record<HeroId, AudioCue> = {
     zhouyu: 'attackWhoosh',
     xiaoqiao: 'attackWhoosh',
     dianwei: 'attackHeavy',
+    jiantalou: 'attackJiantalou',
+    huotongbing: 'attackHuotongbing',
+    dilei: 'attackShoot',
+    xiangbing: 'attackXiangbing',
+    cike: 'attackCike',
 };
+const HERO_TELEPORT_CUES: Partial<Record<HeroId, AudioCue>> = { cike: 'cikeTeleport' };
 
 const ESSENTIAL_CLIPS: readonly string[] = [
     AUDIO_CLIPS.musicMenu, AUDIO_CLIPS.button,
@@ -47,7 +53,9 @@ const ESSENTIAL_CLIPS: readonly string[] = [
     AUDIO_CLIPS.archerAttackOne, AUDIO_CLIPS.roudVs,
     AUDIO_CLIPS.tokenSpawn, AUDIO_CLIPS.tokenSpawnUnits, AUDIO_CLIPS.slingRelease,
     ...AUDIO_CUES.attackLight, ...AUDIO_CUES.attackHeavy, ...AUDIO_CUES.attackArcher,
-    ...AUDIO_CUES.attackWhoosh, ...AUDIO_CUES.impact,
+    ...AUDIO_CUES.attackWhoosh, ...AUDIO_CUES.attackCike, ...AUDIO_CUES.attackJiantalou,
+    ...AUDIO_CUES.attackHuotongbing, ...AUDIO_CUES.attackXiangbing,
+    ...AUDIO_CUES.cikeTeleport, ...AUDIO_CUES.dileiExplosion, ...AUDIO_CUES.impact,
 ];
 
 function clipLocation(name: string): { bundle: string; path: string } {
@@ -114,6 +122,10 @@ export class AudioService {
 
     static playHeroAttack(hero: HeroId): void {
         AudioService.singleton.playHeroAttack(hero);
+    }
+
+    static playHeroTeleport(hero: HeroId): void {
+        AudioService.singleton.playHeroTeleport(hero);
     }
 
     static playImpact(hero: HeroId, splash = 0): void {
@@ -189,12 +201,30 @@ export class AudioService {
         this.playClip(pick(AUDIO_CUES[HERO_ATTACK_CUES[hero]]) as AudioClipName, .7);
     }
 
+    private playHeroTeleport(hero: HeroId): void {
+        if (!this.canPlayEffects()) return;
+        const cue = HERO_TELEPORT_CUES[hero];
+        if (!cue) return;
+        const stamp = now(), key = 'combat:teleport';
+        if (stamp - (this.lastPlayed.get(key) ?? -Infinity) < 70) return;
+        this.lastPlayed.set(key, stamp);
+        this.playClip(pick(AUDIO_CUES[cue]) as AudioClipName, .7);
+    }
+
     private playImpact(hero: HeroId, splash: number): void {
         if (!this.canPlayEffects()) return;
+        if (hero === 'dilei') {
+            const stamp = now(), key = 'combat:mineExplosion';
+            if (stamp - (this.lastPlayed.get(key) ?? -Infinity) < 55) return;
+            this.lastPlayed.set(key, stamp);
+            this.playClip(pick(AUDIO_CUES.dileiExplosion) as AudioClipName, .82);
+            return;
+        }
         const stamp = now(), key = 'combat:impact';
         if (stamp - (this.lastPlayed.get(key) ?? -Infinity) < 55) return;
         this.lastPlayed.set(key, stamp);
-        const explosive = splash > 0 || hero === 'huopaoche' || hero === 'zhugeliang' || hero === 'simayi';
+        const explosive = splash > 0 || hero === 'huopaoche' || hero === 'huotongbing' ||
+            hero === 'zhugeliang' || hero === 'simayi';
         this.playClip(pick(AUDIO_CUES[explosive ? 'explode' : 'impact']) as AudioClipName, explosive ? .72 : .58);
     }
 

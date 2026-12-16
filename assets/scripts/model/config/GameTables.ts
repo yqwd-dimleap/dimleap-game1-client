@@ -6,8 +6,10 @@ export const GAME_TABLE_NAMES = ['hero_config', 'hero_level_config', 'item_confi
 export type GameTableName = typeof GAME_TABLE_NAMES[number];
 export type TableDocuments = Record<GameTableName, unknown>;
 export interface HeroRow {
-    name: string; hp: number; attack: number; move_speed_px_s: number; attack_rate_s: number;
-    attack_wait_s: number; attack_range_px: number; initial_count: number; action_point_cost: number;
+    name: string; hp: number; hp_bonus: number; attack: number; attack_bonus: number;
+    move_speed_px_s: number; move_speed_px_s_bonus: number; attack_rate_s: number; attack_rate_s_bonus: number;
+    attack_wait_s: number; attack_wait_s_bonus: number; attack_range_px: number; attack_range_px_bonus: number;
+    initial_count: number; initial_count_bonus: number; action_point_cost: number;
     fragment_item_id: number; initially_unlocked: number; unlock_fragments: number; tier: number;
     tier_name: string; hero_description: string; attack_tier: 1 | 2;
 }
@@ -44,7 +46,11 @@ export interface WheelRewardGroup {
 /** IDs are the stable bridge between existing saved string IDs and designer-owned numeric IDs. */
 export const HERO_TABLE_IDS: Record<HeroId, number> = { swordsman: 1, archer: 2, cavalry: 3, shield: 4, huopaoche: 5, gongnuche: 6,
     guanyu: 7, zhangfei: 8, simayi: 9, zhugeliang: 10, liubei: 11, caocao: 12, huangzhong: 13, sunquan: 14,
-    zhaoyun: 15, lvbu: 16, zhouyu: 17, xiaoqiao: 18, dianwei: 19 };
+    zhaoyun: 15, lvbu: 16, zhouyu: 17, xiaoqiao: 18, dianwei: 19,
+    jiantalou: 20, huotongbing: 21, dilei: 22, xiangbing: 23, cike: 24 };
+const HERO_TIER_NAMES: Readonly<Record<number, string>> = {
+    1: '普通', 2: '稀有', 3: '精英', 4: '史诗',
+};
 const HERO_BY_TABLE_ID = Object.entries(HERO_TABLE_IDS).reduce<Record<string, HeroId>>((byId, [hero, id]) => {
     byId[String(id)] = hero as HeroId;
     return byId;
@@ -131,9 +137,11 @@ export class GameTables {
     readonly wheelGroups: Readonly<Record<number, WheelRewardGroup>>;
     readonly maxHeroLevel: number;
     constructor(documents: TableDocuments) {
-        this.heroes = table('hero_config', documents.hero_config, ['hp', 'attack', 'move_speed_px_s', 'attack_range_px'],
-            ['initial_count', 'action_point_cost', 'fragment_item_id', 'unlock_fragments', 'tier', 'attack_tier'],
-            ['name', 'tier_name', 'hero_description'], ['initially_unlocked'], ['attack_rate_s', 'attack_wait_s']);
+        this.heroes = table('hero_config', documents.hero_config, ['hp', 'attack', 'attack_range_px'],
+            ['initial_count', 'initial_count_bonus', 'action_point_cost', 'fragment_item_id', 'unlock_fragments', 'tier', 'attack_tier'],
+            ['name', 'tier_name', 'hero_description'], ['initially_unlocked'],
+            ['move_speed_px_s', 'attack_rate_s', 'attack_wait_s', 'hp_bonus', 'attack_bonus', 'move_speed_px_s_bonus',
+                'attack_rate_s_bonus', 'attack_wait_s_bonus', 'attack_range_px_bonus']);
         this.levels = table('hero_level_config', documents.hero_level_config, ['hp_multiplier', 'attack_multiplier'], ['next_level_gold', 'next_level_fragments'], [], ['can_upgrade']);
         this.items = table('item_config', documents.item_config, [], ['tier'], ['name', 'tier_name', 'item_type']);
         this.ai = table('ai_difficulty_config', documents.ai_difficulty_config,
@@ -147,11 +155,15 @@ export class GameTables {
             if (!h || !h.initial_count || !h.action_point_cost || this.items[h.fragment_item_id]?.item_type !== 'hero_fragment') throw new Error(`hero_config/${id}: missing hero/fragment item`);
         }
         for (const [id, hero] of Object.entries(this.heroes)) {
+            if (HERO_TIER_NAMES[hero.tier] !== hero.tier_name)
+                throw new Error(`hero_config/${id}/tier: expected 1..4 with matching tier_name`);
             if (hero.attack_tier !== 1 && hero.attack_tier !== 2) throw new Error(`hero_config/${id}/attack_tier: expected 1 or 2`);
             const expectedTier = rangedAttack(HERO_BY_TABLE_ID[id]) ? 2 : 1;
             if (hero.attack_tier !== expectedTier)
                 throw new Error(`hero_config/${id}/attack_tier: does not match combat attack definition`);
-            if (hero.attack_tier === 1 && (hero.attack_rate_s <= 0 || hero.attack_wait_s !== 0))
+            // Mines are passive contact traps: they have no swing cadence and only detonate.
+            const passiveMine = HERO_BY_TABLE_ID[id] === 'dilei' && hero.attack_rate_s === 0 && hero.attack_wait_s === 0;
+            if (hero.attack_tier === 1 && !passiveMine && (hero.attack_rate_s <= 0 || hero.attack_wait_s !== 0))
                 throw new Error(`hero_config/${id}: melee requires attack_rate_s > 0 and attack_wait_s = 0`);
             if (hero.attack_tier === 2 && (hero.attack_wait_s <= 0 || hero.attack_rate_s !== 0))
                 throw new Error(`hero_config/${id}: ranged requires attack_wait_s > 0 and attack_rate_s = 0`);
