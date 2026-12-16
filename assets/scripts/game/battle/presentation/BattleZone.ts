@@ -1,4 +1,4 @@
-import { _decorator, Component, EffectAsset, Label, Material, Node, Sprite, UITransform, Vec2, Vec3, Vec4 } from 'cc';
+import { _decorator, Component, EffectAsset, Label, Material, Node, sp, Sprite, UITransform, Vec2, Vec3, Vec4 } from 'cc';
 import { Zone } from '../../../model/config/PrototypeConfig';
 import { MAX_ZONE_BONUS } from '../../../model/battle/BattleMap';
 const { ccclass, property } = _decorator;
@@ -23,12 +23,36 @@ export class BattleZone extends Component {
     private highlightClock = 0;
     private pulseActive = false;
     private aimPreviewActive = false;
+    private bufferSkeletons: sp.Skeleton[] = [];
     get highlighted(): boolean { return this.highlightTarget > 0; }
 
     setHighlightEffect(effect: EffectAsset): void {
         if (this.highlightEffect === effect) return;
         this.destroyHighlight();
         this.highlightEffect = effect;
+    }
+
+    /** Binds the authored gain-zone Spine child and starts its looping idle state. */
+    configureBufferAnimation(data?: sp.SkeletonData): void {
+        this.bufferSkeletons = [];
+        const prefix = 'buffer_flag_';
+        for (const child of this.node.children) {
+            const skeletons = child.getComponents(sp.Skeleton);
+            if (!skeletons.length) continue;
+            const suffix = child.name.startsWith(prefix) ? child.name.slice(prefix.length) : '';
+            const skin = suffix === '1' || suffix === '2' || suffix === '3' ? suffix : String(this.bonus);
+            for (const skeleton of skeletons) {
+                if (!skeleton.skeletonData) {
+                    if (!data) throw new Error(`${this.node.name}/${child.name}: UI_zengyi123 SkeletonData is missing`);
+                    skeleton.skeletonData = data;
+                }
+                skeleton.setAnimationCacheMode(sp.Skeleton.AnimationCacheMode.REALTIME);
+                skeleton.setSkin(skin);
+                skeleton.setToSetupPose();
+                skeleton.setAnimation(0, 'idle', true);
+                this.bufferSkeletons.push(skeleton);
+            }
+        }
     }
 
     /** Fills the whole authored buffer silhouette while a moving token touches it. */
@@ -62,8 +86,16 @@ export class BattleZone extends Component {
     setAimPreview(active: boolean): void {
         if (this.aimPreviewActive === active) return;
         this.aimPreviewActive = active;
+        this.playBufferAnimation(active ? 'attack' : 'idle');
         if (active) this.trackHighlight(true, .1);
         else if (!this.pulseActive) this.clearHighlight();
+    }
+
+    private playBufferAnimation(animation: 'idle' | 'attack'): void {
+        for (const skeleton of this.bufferSkeletons) {
+            if (!skeleton.isValid || !skeleton.skeletonData || !skeleton.findAnimation(animation)) continue;
+            skeleton.setAnimation(0, animation, true);
+        }
     }
 
     clearHighlight(): void {

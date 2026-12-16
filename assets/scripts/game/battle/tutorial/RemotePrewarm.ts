@@ -66,27 +66,18 @@ export class RemoteContentPrewarm {
                     definition.delivery === 'remote' && LOBBY_PREWARM_BUNDLES.has(name))
                 .map(([name]) => name);
             const configBundles = Array.from(new Set([BUNDLES.battleRuntime, ...remoteBundles]));
-            console.info('[RemotePrewarm] idle prewarm begin');
-            console.info(`[RemotePrewarm] bundle config prewarm begin (${configBundles.length}): ` +
-                configBundles.join(', '));
             await this.runLimited(configBundles.map(name => async () => {
                 if (this.ready.has(name)) return;
                 const started = Date.now();
                 try {
-                    console.info(`[RemotePrewarm] bundle config start: ${name}`);
                     await app.res.bundle(name);
                     this.ready.add(name);
-                    console.info(`[RemotePrewarm] bundle config ready: ${name} | ` +
-                        `elapsedMs=${Date.now() - started}`);
                 } catch (error) {
                     console.warn(`[RemotePrewarm] bundle config failed: ${name} | ` +
                         `elapsedMs=${Date.now() - started}`, error);
                 }
             }), BUNDLE_CONFIG_CONCURRENCY, shouldRun);
-            const readyConfigs = configBundles.filter(name => this.ready.has(name));
             const missingConfigs = configBundles.filter(name => !this.ready.has(name));
-            console.info(`[RemotePrewarm] config prewarm complete ` +
-                `(${readyConfigs.length}/${configBundles.length}): ${readyConfigs.join(', ')}`);
             if (missingConfigs.length > 0) {
                 console.warn(`[RemotePrewarm] config prewarm unavailable: ${missingConfigs.join(', ')}`);
             }
@@ -99,11 +90,7 @@ export class RemoteContentPrewarm {
                 byBundle.set(reference.bundle, paths);
             }
             await this.runLimited(Array.from(byBundle).map(([name, paths]) => async () => {
-                const started = Date.now();
-                const loaded = await this.preloadBatches(app, name, paths, sp.SkeletonData, shouldRun, ASSET_BATCH_SIZE);
-                if (loaded > 0)
-                    console.info(`[RemotePrewarm] targeted combat content ready: ${name} ` +
-                        `(${loaded} assets, ${Date.now() - started}ms)`);
+                await this.preloadBatches(app, name, paths, sp.SkeletonData, shouldRun, ASSET_BATCH_SIZE);
             }), ASSET_GROUP_CONCURRENCY, shouldRun);
             if (!shouldRun()) return;
             await this.prewarmHeroBattleUI(app, shouldRun);
@@ -111,7 +98,6 @@ export class RemoteContentPrewarm {
             await this.prewarmBattleMaps(app, shouldRun);
             if (!shouldRun()) return;
             this.completed = true;
-            console.info(`[RemotePrewarm] idle prewarm complete | remoteBundles=${remoteBundles.join(',')}`);
         })();
         this.pending = task;
         const clear = (): void => { if (this.pending === task) this.pending = undefined; };
@@ -122,12 +108,9 @@ export class RemoteContentPrewarm {
         bundle: AssetManager.Bundle,
         paths: readonly string[],
         type: Constructor<T>,
-        label: string,
     ): Promise<void> {
         return new Promise((resolve, reject) => {
-            bundle.preload([...paths], type, (finished, total) => {
-                console.info(`[RemotePrewarm] asset file complete: ${label} | progress=${finished}/${total}`);
-            }, error => error ? reject(error) : resolve());
+            bundle.preload([...paths], type, () => {}, error => error ? reject(error) : resolve());
         });
     }
 
@@ -138,22 +121,16 @@ export class RemoteContentPrewarm {
         // Collection and battle cards cover all four authored hero tiers.
         paths.push('textures/view/card_1/spriteFrame', 'textures/view/card_2/spriteFrame',
             'textures/view/card_3/spriteFrame', 'textures/view/card_4/spriteFrame');
-        const started = Date.now();
-        const loaded = await this.preloadBatches(
+        await this.preloadBatches(
             app, BUNDLES.heroes, paths, SpriteFrame, shouldRun, ASSET_BATCH_SIZE,
         );
-        if (loaded > 0)
-            console.info(`[RemotePrewarm] hero battle UI ready (${loaded} assets, ${Date.now() - started}ms)`);
     }
 
     private static async prewarmBattleMaps(app: GameApp, shouldRun: () => boolean): Promise<void> {
         const maps = BATTLE_MAPS.filter(map => map.bundle === BUNDLES.map);
-        const started = Date.now();
-        const loaded = await this.preloadBatches(
+        await this.preloadBatches(
             app, BUNDLES.map, maps.map(map => map.path), Prefab, shouldRun, 1,
         );
-        if (loaded > 0)
-            console.info(`[RemotePrewarm] battle maps ready (${loaded} maps, ${Date.now() - started}ms)`);
     }
 
     private static async preloadBatches<T extends Asset>(
@@ -174,17 +151,12 @@ export class RemoteContentPrewarm {
                 if (!shouldRun()) return loaded;
                 const batch = pending.slice(offset, offset + batchSize);
                 const batchStarted = Date.now();
-                console.info(`[RemotePrewarm] asset download start: ${name} | ` +
-                    `assets=${batch.length} | progress=${offset}/${pending.length} | paths=${batch.join(',')}`);
                 try {
                     // Speculative content stays in the bundle cache and is not retained by
                     // the application scope, so unused settings/maps can still be reclaimed.
-                    await this.preload(bundle, batch, type, name);
+                    await this.preload(bundle, batch, type);
                     for (const path of batch) this.preloaded.add(keyFor(path));
                     loaded += batch.length;
-                    console.info(`[RemotePrewarm] asset download complete: ${name} | ` +
-                        `assets=${batch.length} | progress=${loaded}/${pending.length} | ` +
-                        `elapsedMs=${Date.now() - batchStarted}`);
                 } catch (error) {
                     console.warn(`[RemotePrewarm] asset download failed: ${name} | first=${batch[0]} | ` +
                         `elapsedMs=${Date.now() - batchStarted}`, error);

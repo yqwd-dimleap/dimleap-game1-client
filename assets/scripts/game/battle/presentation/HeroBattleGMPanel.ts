@@ -231,7 +231,8 @@ export class HeroBattleGMPanel extends Component {
         const isCike = this.selected === 'cike';
         const cikeTargets = isCike
             ? HERO_IDS.filter(id => id !== this.selected)
-                .sort((a, b) => heroStats(b, 1).range - heroStats(a, 1).range ||
+                .sort((a, b) => heroStats(a, 1).hp - heroStats(b, 1).hp ||
+                    heroStats(b, 1).range - heroStats(a, 1).range ||
                     HERO_IDS.indexOf(a) - HERO_IDS.indexOf(b))
             : [];
         const targetCount = isMine ? 3 : isCike ? cikeTargets.length : ranged ? 3 : 1;
@@ -304,11 +305,11 @@ export class HeroBattleGMPanel extends Component {
         this.applyPreviewScale();
         this.renderScaleInfo(stats.range);
         const cadence = isMine ? '静止待机 / 敌兵碰撞 → 3 秒倒计时 → 闪烁 1 秒爆炸 / HP 归零 → 闪烁 1 秒爆炸'
-            : isCike ? 'idle → walk → born → attack / 按敌兵攻击范围从大到小瞬移'
+            : isCike ? 'idle → walk → born → attack / 按敌兵 HP 从小到大瞬移'
             : ranged ? `攻击 → idle → ${stats.attackWait.toFixed(1)} 秒 → 下一击`
             : `attack → attack · 攻速 ${stats.attackRate.toFixed(1)} 次/秒`;
         const targets = isMine ? ' · 范围内 2 个目标 / 范围外 1 个目标'
-            : isCike ? ` · 遍历其余 ${cikeTargets.length} 个兵种 / 按攻击范围从大到小（同范围按距离），每兵种一击`
+            : isCike ? ` · 遍历其余 ${cikeTargets.length} 个兵种 / 按 HP 从小到大（同 HP 按距离/ID），每兵种一击`
             : ranged ? ` · 分散目标 ${targetCount}` : '';
         this.status(`${HEROES[this.selected].name} · ${isMine ? '地雷爆炸' : ranged ? '远程攻击 / 弹体命中' : '近战攻击 / 连续挥砍'} · 攻击范围 ${Math.round(stats.range)} · ${cadence}${targets} · 参数同步实战`);
         this.setPaused(this.paused);
@@ -407,8 +408,8 @@ export class HeroBattleGMPanel extends Component {
             : this.model.units.find(candidate => candidate.id === unit.targetId);
         if (!target) return;
         const progress = this.model.units.filter(candidate => candidate.team === 1 && candidate.hp <= 0).length + 1;
-        const range = Math.round(heroStats(target.hero, 1).range);
-        this.status(`刺客 · 全兵种遍历 ${progress}/${this.cikeTargetTotal} · 当前：${HEROES[target.hero].name}（攻击范围 ${range}） · idle → walk → born → attack`);
+        const hp = Math.round(heroStats(target.hero, 1).hp);
+        this.status(`刺客 · 全兵种遍历 ${progress}/${this.cikeTargetTotal} · 当前：${HEROES[target.hero].name}（HP ${hp}） · idle → walk → born → attack`);
     }
     private syncTargets(): void {
         if (!this.model) return;

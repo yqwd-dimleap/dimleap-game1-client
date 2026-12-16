@@ -59,6 +59,7 @@ export const SETTLEMENT_SPINE_PATH = 'animations/shengli_shibai/UI_shengli_shiba
 export const SETTLEMENT_PREFAB_PATH = 'prefabs/BattleSettlement';
 export const ROUND_SETTLEMENT_PREFAB_PATH = 'prefabs/RoundSettlement';
 export const BATTLE_PAUSE_PREFAB_PATH = 'prefabs/BattlePause';
+export const BUFFER_FLAG_SPINE_PATH = 'animations/buffer/UI_zengyi123';
 export interface BattleMapDefinition { id: string; name: string; bundle: string; path: string }
 /** The beginner map is local; the remaining authored maps stay in remote map_bundle. */
 export const BATTLE_MAPS: readonly BattleMapDefinition[] = [

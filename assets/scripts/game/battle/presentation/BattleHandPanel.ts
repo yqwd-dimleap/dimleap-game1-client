@@ -82,6 +82,7 @@ export class BattleHandPanel extends Component {
         }
 
         this.buttonAddPoints = this.ui.path('cards_info/btn_add');
+        this.buttonAddPoints.active = false;
         this.buttonRefresh = this.ui.path('select_card/btn_refresh');
         this.buttonFreeRefresh = this.ui.path('select_card/btn_free');
         this.buttonStart = this.ui.path('cards_info/btn_start');
@@ -139,10 +140,9 @@ export class BattleHandPanel extends Component {
             const lock = this.lockButtons[index - 2];
             if (lock) lock.active = index >= 2 && !unlocked;
         });
-        const hasOpenSlot = unlockedCards.some((unlocked, index) => unlocked && !selectedCards[index]);
-        const canSelectAny = hasOpenSlot && candidates.some(hero =>
-            HEROES[hero].cost <= remaining && !selectedCards.includes(hero));
-        const showAddPoints = pointsClaimed || remaining <= 1 || !canSelectAny;
+        const canAffordUnselected = candidates.some(hero =>
+            !selectedHeroes.has(hero) && HEROES[hero].cost <= remaining);
+        const showAddPoints = pointsClaimed || remaining <= 1 || !canAffordUnselected;
         if (this.buttonAddPoints) this.buttonAddPoints.active = showAddPoints;
         if (this.addPointsLabel && pointBonus > 0) this.addPointsLabel.string = `粮草+${pointBonus}`;
         this.setButtonEnabled(this.buttonAddPoints, !this.busy && !pointsClaimed);

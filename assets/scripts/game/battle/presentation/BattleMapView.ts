@@ -1,4 +1,4 @@
-import { _decorator, BoxCollider2D, CircleCollider2D, Collider2D, Color, Component, EffectAsset, ERigidBody2DType, Material, Node, PolygonCollider2D, RigidBody2D, Size, Sprite, UITransform, Vec2, Vec3, Vec4 } from 'cc';
+import { _decorator, BoxCollider2D, CircleCollider2D, Collider2D, Color, Component, EffectAsset, ERigidBody2DType, Material, Node, PolygonCollider2D, RigidBody2D, Size, sp, Sprite, UITransform, Vec2, Vec3, Vec4 } from 'cc';
 import { RULES, Zone } from '../../../model/config/PrototypeConfig';
 import { authoredZoneLayout, randomZoneLayout, zoneOverlapsCircle } from '../../../model/battle/BattleMap';
 import type { CombatObstacle, CombatObstacleBox, CombatObstaclePart } from '../../../model/battle/CombatCollision';
@@ -28,6 +28,7 @@ export class BattleMapView extends Component {
     private current: readonly Zone[] = [];
     private highlightEffect?: EffectAsset;
     private aimOutlineEffect?: EffectAsset;
+    private bufferFlagData?: sp.SkeletonData;
     private aimPreviewActive = false;
     private aimOutlineNodes: Node[] = [];
     private aimOutlineMaterials: Material[] = [];
@@ -40,7 +41,8 @@ export class BattleMapView extends Component {
     get aimPreviewVisible(): boolean { return this.aimPreviewActive; }
     get aimOutlineCount(): number { return this.aimOutlineNodes.length; }
 
-    bind(mapId: string, zoneRoot: Node, highlightEffect?: EffectAsset, aimOutlineEffect?: EffectAsset): void {
+    bind(mapId: string, zoneRoot: Node, highlightEffect?: EffectAsset, aimOutlineEffect?: EffectAsset,
+        bufferFlagData?: sp.SkeletonData): void {
         this.clearAimOutlines();
         this.aimPreviewActive = false;
         this.mapId = mapId;
@@ -53,6 +55,7 @@ export class BattleMapView extends Component {
         this.releaseDelays.clear();
         this.highlightEffect = highlightEffect;
         this.aimOutlineEffect = aimOutlineEffect;
+        this.bufferFlagData = bufferFlagData;
         this.tutorialPulseActive = false;
     }
 
@@ -72,6 +75,7 @@ export class BattleMapView extends Component {
             if (!this.regions.length) throw new Error(`Battle map has no zones: ${this.mapId || this.node.name}`);
             this.authored = this.regions.map(region => region.read(board));
             if (this.highlightEffect) for (const region of this.regions) region.setHighlightEffect(this.highlightEffect);
+            for (const region of this.regions) region.configureBufferAnimation(this.bufferFlagData);
         }
         this.seed = this.randomizeZones ? (this.layoutSeed || (Date.now() ^ Math.floor(Math.random() * 0xffffffff))) >>> 0 : null;
         // Authored art may intentionally extend behind the environment frame.

@@ -31,7 +31,7 @@ const PRESENTATION: Record<HeroId, { glyph: string; role: string; description: s
     huotongbing: { glyph: '铳', role: '远程火炮', description: '发射火铳炮弹，对落点周围的敌军造成伤害。', splash: 64 },
     dilei: { glyph: '雷', role: '固定陷阱', description: '不会移动，敌军碰撞后倒计时 3 秒并闪烁 1 秒爆炸；自身生命归零时闪烁 1 秒爆炸。' },
     xiangbing: { glyph: '象', role: '近战重兵', description: '生命厚重的近战兵种，冲入敌阵后持续攻击。' },
-    cike: { glyph: '刺', role: '瞬移刺客', description: '无视距离传送到敌军位置，优先攻击攻击范围更大的敌军。' },
+    cike: { glyph: '刺', role: '瞬移刺客', description: '无视距离传送到敌军位置，优先攻击当前 HP 更低的敌军。' },
 };
 export const HEROES = {} as Record<HeroId, HeroDefinition>;
 for (const id of Object.keys(PRESENTATION) as HeroId[]) {

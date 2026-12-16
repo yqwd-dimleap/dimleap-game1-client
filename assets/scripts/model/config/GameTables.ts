@@ -18,7 +18,7 @@ export interface ItemRow { name: string; tier: number; tier_name: string; item_t
 export interface AIRow {
     name: string; enemy_hero_level: number; hero_pool: string; aim_error_deg: number;
     power_error_ratio: number; zone_base: number; zone_bonus_points: number;
-    contest_zone_bonus: number; displace_enemy_weight: number; action_point: number;
+    contest_zone_bonus: number; displace_enemy_weight: number; action_point: number; ai_action_point: number;
 }
 export interface RankRow { name: string; division_start: number; min_stars: number; max_stars: number; stars_per_division: number; is_repeating: number; repeat_start: number; name_template: string; ai_difficulty_id: number }
 export interface MeritReward { id: number; requiredMerit: number; items: readonly { id: number; amount: number }[] }
@@ -32,7 +32,6 @@ export interface WheelRewardRow {
     itemName: string;
     itemNum: number;
     weight: number;
-    prob: number;
     pityGuarantee: 0 | 1;
     slot: number;
     isBuff: 0 | 1;
@@ -59,7 +58,9 @@ export function parseHeroPool(value: string, label = 'hero_pool'): readonly Hero
     if (typeof value !== 'string' || !/^[1-9]\d*(?:\|[1-9]\d*)*$/.test(value))
         throw new Error(`${label}: expected pipe-separated numeric hero IDs`);
     const ids = value.split('|').map(Number);
-    if (ids.length > 5) throw new Error(`${label}: supports at most 5 heroes`);
+    // The AI pool comes from ai_difficulty_config.hero_pool and shares the 8-slot
+    // lineup ceiling, so a tier may list up to 8 candidate heroes.
+    if (ids.length > 8) throw new Error(`${label}: supports at most 8 heroes`);
     if (new Set(ids).size !== ids.length) throw new Error(`${label}: duplicate hero IDs`);
     const heroes = ids.map(id => HERO_BY_TABLE_ID[String(id)]);
     if (heroes.some(hero => !hero)) throw new Error(`${label}: unknown hero ID`);
@@ -145,7 +146,7 @@ export class GameTables {
         this.levels = table('hero_level_config', documents.hero_level_config, ['hp_multiplier', 'attack_multiplier'], ['next_level_gold', 'next_level_fragments'], [], ['can_upgrade']);
         this.items = table('item_config', documents.item_config, [], ['tier'], ['name', 'tier_name', 'item_type']);
         this.ai = table('ai_difficulty_config', documents.ai_difficulty_config,
-            ['enemy_hero_level'], ['enemy_hero_level', 'action_point'], ['name', 'hero_pool']);
+            ['enemy_hero_level'], ['enemy_hero_level', 'action_point', 'ai_action_point'], ['name', 'hero_pool']);
         // max_stars intentionally permits -1 for the last, unbounded rank.
         this.ranks = table('rank_config', documents.rank_config, ['stars_per_division'], ['min_stars', 'division_start', 'repeat_start', 'ai_difficulty_id'], ['name', 'name_template'], ['is_repeating']);
         this.maxHeroLevel = Object.keys(this.levels).length;
@@ -178,6 +179,7 @@ export class GameTables {
                     throw new Error(`ai_difficulty_config/${id}/${field}: invalid number`);
             parseHeroPool(row.hero_pool, `ai_difficulty_config/${id}/hero_pool`);
             if (row.action_point < 6 || row.action_point > 12) throw new Error(`ai_difficulty_config/${id}/action_point: expected 6..12`);
+            if (row.ai_action_point < 3 || row.ai_action_point > 12) throw new Error(`ai_difficulty_config/${id}/ai_action_point: expected 3..12`);
         }
         let previousMax = -1;
         for (const [id, row] of this.rankEntries()) {
@@ -255,7 +257,6 @@ export class GameTables {
                 typeof row.item_name !== 'string' || !row.item_name.trim() ||
                 !Number.isSafeInteger(row.item_num) || (row.item_num as number) <= 0 ||
                 !Number.isSafeInteger(row.weight) || (row.weight as number) <= 0 ||
-                typeof row.prob !== 'number' || !Number.isFinite(row.prob) || row.prob < 0 || row.prob > 1 ||
                 !Number.isSafeInteger(row.slot) || (row.slot as number) < 1 || (row.slot as number) > 8 ||
                 ![0, 1].includes(row.pity_guarantee as number) || ![0, 1].includes(row.is_buff as number) ||
                 typeof row.remark !== 'string')
@@ -278,7 +279,6 @@ export class GameTables {
                 itemName: row.item_name,
                 itemNum: row.item_num as number,
                 weight: row.weight as number,
-                prob: row.prob as number,
                 pityGuarantee: row.pity_guarantee as 0 | 1,
                 slot: row.slot as number,
                 isBuff: row.is_buff as 0 | 1,

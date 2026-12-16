@@ -182,15 +182,15 @@ export class CombatModel {
         const assigned = this.cikeAssignments.get(unit.id)?.target;
         if (assigned && assigned.hp > 0 && assigned.team !== unit.team) return assigned;
         let target: UnitState | undefined;
-        let bestRange = -Infinity, bestDistance = Infinity;
+        let bestHp = Infinity, bestDistance = Infinity;
         for (const enemy of alive) {
             if (enemy.hp <= 0 || enemy.team === unit.team) continue;
-            const range = this.stats(enemy).range;
+            const hp = enemy.hp;
             const d = distance(unit, enemy);
-            if (range > bestRange + 1e-9 ||
-                (Math.abs(range - bestRange) <= 1e-9 && (d < bestDistance - 1e-9 ||
+            if (hp < bestHp ||
+                (hp === bestHp && (d < bestDistance - 1e-9 ||
                     (Math.abs(d - bestDistance) <= 1e-9 && enemy.id < (target?.id ?? Infinity))))) {
-                target = enemy; bestRange = range; bestDistance = d;
+                target = enemy; bestHp = hp; bestDistance = d;
             }
         }
         return target;
@@ -202,7 +202,7 @@ export class CombatModel {
             const attackers = this.teamUnits[team].filter(unit => unit.hero === 'cike').sort((a, b) => a.id - b.id);
             const enemies = this.teamUnits[team === 0 ? 1 : 0];
             if (!attackers.length || !enemies.length) continue;
-            const ordered = [...enemies].sort((a, b) => this.stats(b).range - this.stats(a).range || a.id - b.id);
+            const ordered = [...enemies].sort((a, b) => a.hp - b.hp || a.id - b.id);
             const enemyById = new Map(ordered.map(enemy => [enemy.id, enemy] as const));
             const groups = new Map<number, UnitState[]>();
             const loads = new Map<number, number>();

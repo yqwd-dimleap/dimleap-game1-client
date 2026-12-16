@@ -12,7 +12,7 @@ import { createBattleMatch, matchSearchWait, MATCH_TIMING } from '../../model/ba
 import type { BattleMatch } from '../../model/battle/BattleMatch';
 import { HERO_ICON_PATHS } from '../../model/hero/HeroPortraits';
 import {
-    BATTLE_PAUSE_PREFAB_PATH, MATCH_SPINE_PATH, ROUND_SETTLEMENT_PREFAB_PATH,
+    BATTLE_PAUSE_PREFAB_PATH, BUFFER_FLAG_SPINE_PATH, MATCH_SPINE_PATH, ROUND_SETTLEMENT_PREFAB_PATH,
     SETTLEMENT_ART_PATHS, SETTLEMENT_PREFAB_PATH, SETTLEMENT_SPINE_PATH, battleMapById
 } from './BattleContent';
 import { TEAM_COLORS } from '../../ui/theme/BattleTheme';
@@ -228,6 +228,9 @@ export class MatchController extends Component {
             if (!cloudBattle) throw new Error('缺少服务端对局信息，请返回大厅重新匹配');
             const difficulty = cloudBattle.difficulty;
             if (!difficulty) throw new Error('服务端对局难度缺失');
+            const actionConfig = GameTables.current.ai[difficulty.difficultyId];
+            const playerActionPoints = actionConfig?.action_point ?? difficulty.actionPoint ?? RULES.actionPoints;
+            const aiActionPoints = actionConfig?.ai_action_point ?? playerActionPoints;
             this.battleDifficulty = Object.freeze({
                 name: difficulty.name,
                 enemy_hero_level: difficulty.enemyHeroLevel,
@@ -238,21 +241,24 @@ export class MatchController extends Component {
                 zone_bonus_points: difficulty.zoneBonusPoints,
                 contest_zone_bonus: difficulty.contestZoneBonus,
                 displace_enemy_weight: difficulty.displaceEnemyWeight,
-                action_point: difficulty.actionPoint ?? RULES.actionPoints,
+                action_point: playerActionPoints,
+                ai_action_point: aiActionPoints,
             });
             const match = app.battleMatch ?? (app.battleMatch = createBattleMatch(Math.random, Date.now(), app.profile));
             if (tutorialBattle) match.red = { nickname: '新手训练师', avatar: 2 };
             const mapDefinition = battleMapById(tutorialBattle ? 'map_1_1' : cloudBattle.map.mapId);
-            const [mapPrefab, highlightEffect, aimOutlineEffect] = await Promise.all([
+            const [mapPrefab, highlightEffect, aimOutlineEffect, bufferFlagSpine] = await Promise.all([
                 resources.load(mapDefinition.bundle, mapDefinition.path, Prefab, undefined, 'critical'),
                 resources.load(BUNDLES.battleRuntime, 'materials/buffer-highlight', EffectAsset, undefined, 'normal'),
                 resources.load(BUNDLES.battleRuntime, 'materials/map-aim-outline', EffectAsset, undefined, 'normal'),
+                resources.load(BUNDLES.map, BUFFER_FLAG_SPINE_PATH, sp.SkeletonData, undefined, 'critical'),
             ]);
             if (!isValid(this, true) || this.leaving) return;
             const mapRoot = this.world.installMap(mapPrefab as Prefab);
             const mapZones = mapRoot.getChildByName('ZoneLayer');
             if (!mapZones) throw new Error(`${mapDefinition.id} requires ZoneLayer`);
-            this.mapView.bind(mapDefinition.id, mapZones, highlightEffect as EffectAsset, aimOutlineEffect as EffectAsset);
+            this.mapView.bind(mapDefinition.id, mapZones, highlightEffect as EffectAsset, aimOutlineEffect as EffectAsset,
+                bufferFlagSpine as sp.SkeletonData);
             // Fixed map prefabs are the visual and gameplay source of truth.
             this.mapView.randomizeZones = false;
             this.mapView.layoutSeed = 0;
@@ -566,10 +572,9 @@ export class MatchController extends Component {
         for (const id of HERO_IDS) this.levels[id] = tutorialBattle ? 1 : profile.heroes[id].level;
         const lineup = tutorialBattle ? STARTER_LINEUP : profile.lineup;
         const redLineup = tutorialBattle ? STARTER_LINEUP : GameTables.current.heroPool(this.enemyAI);
-        // Both sides use the action-point allowance of the player's current AI
-        // difficulty tier, e.g. 倔强青铜 II grants 8 points to blue and red.
-        const actionPoints = this.enemyAI.action_point;
-        this.session.budget = new DeploymentBudget(lineup, redLineup, [actionPoints, actionPoints]);
+        const blueActionPoints = this.enemyAI.action_point;
+        const redActionPoints = this.enemyAI.ai_action_point;
+        this.session.budget = new DeploymentBudget(lineup, redLineup, [blueActionPoints, redActionPoints]);
         this.session.hand = []; this.session.enemyHand = [];
         this.session.draftCards = Array.from({ length: 6 }, () => null);
         this.session.draftCandidates = [];
@@ -577,7 +582,7 @@ export class MatchController extends Component {
         this.session.cardSelectionAdPending = false;
         this.session.cardSelectionPointsClaimed = false;
         this.session.cardSelectionFreeRerollUsed = false;
-        this.session.cardSelectionPointBonus = Math.floor(actionPoints / 2);
+        this.session.cardSelectionPointBonus = Math.floor(blueActionPoints / 2);
         this.session.blueDraftCostsCommitted = false;
         this.session.mode = mode; this.session.turn = startingTeam; this.session.phase = 'overview'; this.session.timer = 0;
         AudioService.stopMusic();
