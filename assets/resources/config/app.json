@@ -4,7 +4,7 @@
   "apiBaseUrl": "https://apigame1.0ygame.cn/api/v1",
   "devApiBaseUrl": "http://127.0.0.1:3000/api/v1",
   "remoteBaseUrl": { "web": "https://0ygame.cn", "wx": "https://gameweb.0ygame.cn", "tt": "https://res1.0ygame.cn" },
-  "remoteVersion": "1.2.11",
+  "remoteVersion": "1.2.12",
   "douyinRewardedAdUnitId": "3c5ctf35m5b2p20k2q",
   "gravity": {
     "enabled": true,

@@ -17,6 +17,10 @@ const STUCK_DISTANCE = 6;
 const STUCK_SECONDS = .8;
 interface MovingUnit extends Point { id: number; team: Team }
 export interface CombatBounds { x: number; y: number; centerX?: number; centerY?: number }
+export interface CombatNavigation {
+    readonly mainComponent: number;
+    componentAt(point: Point): number;
+}
 export interface CombatObstacleBox {
     x: number;
     y: number;
@@ -300,7 +304,7 @@ export function engagementGoal(unit: Point, target: Point, range: number, side: 
 }
 
 export function combatSpawn(preferred: Point, enemies: readonly Point[], bounds: CombatBounds,
-    obstacles: readonly CombatObstacle[] = []): Point {
+    obstacles: readonly CombatObstacle[] = [], navigation?: CombatNavigation): Point {
     const cx = bounds.centerX ?? 0, cy = bounds.centerY ?? 0;
     const limit = Math.ceil(Math.hypot(bounds.x * 2, bounds.y * 2) / UNIT_SPACING) + 1;
     for (let ring = 0; ring <= limit; ring++) {
@@ -309,7 +313,8 @@ export function combatSpawn(preferred: Point, enemies: readonly Point[], bounds:
             const p = { x: Math.max(cx - bounds.x, Math.min(cx + bounds.x, preferred.x + x * UNIT_SPACING)),
                 y: Math.max(cy - bounds.y, Math.min(cy + bounds.y, preferred.y + y * UNIT_SPACING)) };
             if (enemies.every(other => Math.hypot(other.x - p.x, other.y - p.y) >= UNIT_SPACING - 1e-6) &&
-                obstacles.every(obstacle => !circleIntersectsObstacle(p, UNIT_RADIUS, obstacle))) return p;
+                obstacles.every(obstacle => !circleIntersectsObstacle(p, PATH_RADIUS, obstacle)) &&
+                (!navigation || navigation.componentAt(p) === navigation.mainComponent)) return p;
         }
     }
     throw new Error('No free space for combat deployment');
@@ -323,6 +328,79 @@ function segmentClear(from: Point, to: Point, radius: number, obstacles: readonl
 export function combatPathClear(from: Point, to: Point, obstacles: readonly CombatObstacle[],
     radius = PATH_RADIUS): boolean {
     return segmentClear(from, to, radius, obstacles);
+}
+
+/** Labels the arena's navigable regions so deployment never places troops in a sealed pocket. */
+export function createCombatNavigation(bounds: CombatBounds, obstacles: readonly CombatObstacle[],
+    radius = PATH_RADIUS): CombatNavigation | undefined {
+    const cx = bounds.centerX ?? 0, cy = bounds.centerY ?? 0, cell = 12;
+    const minX = cx - bounds.x, minY = cy - bounds.y;
+    const cols = Math.floor(bounds.x * 2 / cell) + 1;
+    const rows = Math.floor(bounds.y * 2 / cell) + 1;
+    const total = cols * rows;
+    if (cols < 2 || rows < 2 || total > 8000) return undefined;
+    const center = (id: number): Point => ({ x: minX + (id % cols) * cell, y: minY + Math.floor(id / cols) * cell });
+    const blocked = new Uint8Array(total);
+    const isBlocked = (id: number): boolean => {
+        if (blocked[id] !== 0) return blocked[id] === 2;
+        const point = center(id);
+        const solid = obstacles.some(obstacle => circleIntersectsObstacle(point, radius, obstacle));
+        blocked[id] = solid ? 2 : 1;
+        return solid;
+    };
+    const components = new Int32Array(total);
+    const queue = new Int32Array(total);
+    const directions = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    let componentCount = 0, mainComponent = 0, mainSize = 0, mainDistance = Infinity;
+    for (let seed = 0; seed < total; seed++) {
+        if (components[seed] !== 0 || isBlocked(seed)) continue;
+        const label = ++componentCount;
+        let head = 0, tail = 0, size = 0;
+        components[seed] = label;
+        queue[tail++] = seed;
+        while (head < tail) {
+            const current = queue[head++];
+            size++;
+            const x = current % cols, y = Math.floor(current / cols), from = center(current);
+            for (const [dx, dy] of directions) {
+                const nx = x + dx, ny = y + dy;
+                if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
+                const next = ny * cols + nx;
+                if (components[next] !== 0 || isBlocked(next)) continue;
+                if (!segmentClear(from, center(next), radius, obstacles)) continue;
+                components[next] = label;
+                queue[tail++] = next;
+            }
+        }
+        const distance = Math.hypot(center(seed).x - cx, center(seed).y - cy);
+        if (size > mainSize || (size === mainSize && distance < mainDistance)) {
+            mainComponent = label;
+            mainSize = size;
+            mainDistance = distance;
+        }
+    }
+    if (mainComponent === 0) return undefined;
+    return {
+        mainComponent,
+        componentAt(point: Point): number {
+            const baseX = Math.max(0, Math.min(cols - 1, Math.round((point.x - minX) / cell)));
+            const baseY = Math.max(0, Math.min(rows - 1, Math.round((point.y - minY) / cell)));
+            for (let ring = 0; ring <= 8; ring++) {
+                let result = 0, nearest = Infinity;
+                for (let y = baseY - ring; y <= baseY + ring; y++) for (let x = baseX - ring; x <= baseX + ring; x++) {
+                    if (x < 0 || x >= cols || y < 0 || y >= rows || Math.max(Math.abs(x - baseX), Math.abs(y - baseY)) !== ring) continue;
+                    const id = y * cols + x;
+                    if (components[id] === 0) continue;
+                    const cellCenter = center(id);
+                    if (!segmentClear(point, cellCenter, radius, obstacles)) continue;
+                    const distance = (cellCenter.x - point.x) ** 2 + (cellCenter.y - point.y) ** 2;
+                    if (distance < nearest) { result = components[id]; nearest = distance; }
+                }
+                if (result !== 0) return result;
+            }
+            return 0;
+        },
+    };
 }
 
 function navigationPoints(obstacles: readonly CombatObstacle[], radius: number, bounds: CombatBounds): Point[] {
@@ -357,13 +435,13 @@ function navigationPoints(obstacles: readonly CombatObstacle[], radius: number, 
 
 /** Bounded A* fallback for overlapping rails and compound corners where raw corner visibility has no portal. */
 function gridRoute(start: Point, goal: Point, bounds: CombatBounds, radius: number,
-    obstacles: readonly CombatObstacle[]): Point[] | null {
+    obstacles: readonly CombatObstacle[], clearance: number): Point[] | null {
     const cx = bounds.centerX ?? 0, cy = bounds.centerY ?? 0, cell = 12;
     const minX = cx - bounds.x, minY = cy - bounds.y;
     const cols = Math.floor(bounds.x * 2 / cell) + 1;
     const rows = Math.floor(bounds.y * 2 / cell) + 1;
     if (cols < 2 || rows < 2 || cols * rows > 8000) return null;
-    const total = cols * rows, clearance = radius + ROUTE_CLEARANCE;
+    const total = cols * rows;
     const blocked = new Uint8Array(total);
     const center = (id: number): Point => ({ x: minX + (id % cols) * cell, y: minY + Math.floor(id / cols) * cell });
     const isBlocked = (id: number): boolean => {
@@ -451,27 +529,33 @@ function gridRoute(start: Point, goal: Point, bounds: CombatBounds, radius: numb
         }
     }
     if (previous[to] < 0) return null;
-    const raw: Point[] = [];
-    for (let id = to; id !== from && id >= 0; id = previous[id]) raw.push(center(id));
-    raw.reverse();
-    if (!raw.length || !segmentClear(start, raw[0], radius, obstacles)) raw.unshift({ ...start });
+    const raw: Point[] = [center(from)];
+    const tail: Point[] = [];
+    for (let id = to; id !== from && id >= 0; id = previous[id]) tail.push(center(id));
+    raw.push(...tail.reverse());
+    // The A* grid uses an extra clearance margin, so its first and last nodes can
+    // be visible from the exact unit pose only after dropping a corner node.
+    while (raw.length && !segmentClear(start, raw[0], radius, obstacles)) raw.shift();
+    while (raw.length && !segmentClear(raw[raw.length - 1], goal, radius, obstacles)) raw.pop();
+    if (!raw.length) return null;
     const last = raw[raw.length - 1];
-    if (segmentClear(last, goal, radius, obstacles)) raw.push({ ...goal });
+    if (Math.hypot(last.x - goal.x, last.y - goal.y) > 1e-6) raw.push({ ...goal });
     const simplified: Point[] = [];
     let anchor = start, fromIndex = 0;
     while (fromIndex < raw.length) {
         let next = raw.length - 1;
         while (next > fromIndex && !segmentClear(anchor, raw[next], radius, obstacles)) next--;
+        if (!segmentClear(anchor, raw[next], radius, obstacles)) break;
         simplified.push(raw[next]);
         anchor = raw[next];
         fromIndex = next + 1;
     }
-    return simplified;
+    return simplified.length ? simplified : null;
 }
 
 /** Small visibility graph around blocker outlines; cheaper than a whole-arena grid search. */
 function obstacleRoute(start: Point, goal: Point, bounds: CombatBounds, radius: number,
-    obstacles: readonly CombatObstacle[]): Point[] {
+    obstacles: readonly CombatObstacle[]): Point[] | null {
     if (segmentClear(start, goal, radius, obstacles)) return [{ ...goal }];
     let destination = goal;
     if (obstacles.some(obstacle => circleIntersectsObstacle(goal, radius, obstacle))) {
@@ -504,7 +588,10 @@ function obstacleRoute(start: Point, goal: Point, bounds: CombatBounds, radius: 
             if (cost < distances[next]) { distances[next] = cost; previous[next] = current; }
         }
     }
-    if (previous[count - 1] < 0) return gridRoute(start, destination, bounds, radius, obstacles) ?? [{ ...destination }];
+    if (previous[count - 1] < 0) {
+        return gridRoute(start, destination, bounds, radius, obstacles, radius + ROUTE_CLEARANCE)
+            ?? gridRoute(start, destination, bounds, radius, obstacles, radius);
+    }
     const raw: Point[] = [];
     for (let index = count - 1; index > 0; index = previous[index]) {
         raw.push(points[index]);
@@ -565,6 +652,16 @@ export function moveCombatUnits(units: readonly MovingUnit[], goals: ReadonlyMap
             if (obstacles.length) {
                 let route = routes.get(unit.id);
                 const directClear = combatPathClear(start, destination, obstacles);
+                if (route && route.points.length === 0) {
+                    if (directClear) {
+                        routes.delete(unit.id);
+                        route = undefined;
+                    } else {
+                        steering?.delete(unit.id);
+                        reserved.set(unit.id, start);
+                        continue;
+                    }
+                }
                 // Keep the committed side until the final leg. Re-evaluating the whole
                 // destination every tick can flip a living target between wall sides.
                 if (route && route.index >= route.points.length - 1 && directClear) {
@@ -575,10 +672,14 @@ export function moveCombatUnits(units: readonly MovingUnit[], goals: ReadonlyMap
                 // only the next short step can look clear while the body is still hugging
                 // a blocker, which caused units to alternate directions at fence corners.
                 if (!route && !directClear) {
-                    route = {
-                        points: obstacleRoute(start, destination, bounds, PATH_RADIUS, obstacles),
-                        index: 0,
-                    };
+                    const points = obstacleRoute(start, destination, bounds, PATH_RADIUS, obstacles);
+                    if (!points) {
+                        routes.set(unit.id, { points: [], index: 0 });
+                        steering?.delete(unit.id);
+                        reserved.set(unit.id, start);
+                        continue;
+                    }
+                    route = { points, index: 0 };
                     routes.set(unit.id, route);
                 }
                 if (route) {
@@ -691,8 +792,8 @@ export function moveCombatUnits(units: readonly MovingUnit[], goals: ReadonlyMap
                         routes.delete(unit.id);
                         const replanned = obstacleRoute(start, destination, bounds,
                             PATH_RADIUS + ROUTE_CLEARANCE, obstacles);
-                        const waypoint = replanned[0];
-                        if (waypoint) {
+                        const waypoint = replanned?.[0];
+                        if (replanned && waypoint) {
                             const dx = waypoint.x - start.x, dy = waypoint.y - start.y;
                             const length = Math.hypot(dx, dy);
                             const candidate = length <= requestedLength ? waypoint : {

@@ -228,7 +228,7 @@ export class Res {
                         (finished, total) => {
                             progress?.(finished, total);
                             if (!remote) return;
-                            console.info(`[Res] asset file complete: ${bundleName} | progress=${finished}/${total}`);
+                            // console.info(`[Res] asset file complete: ${bundleName} | progress=${finished}/${total}`);
                         },
                         (error, asset) => {
                             if (error) {

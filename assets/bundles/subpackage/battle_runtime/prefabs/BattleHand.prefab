@@ -5337,7 +5337,7 @@
       "__id__": 217
     },
     "_children": [],
-    "_active": true,
+    "_active": false,
     "_components": [
       {
         "__id__": 219
@@ -5623,7 +5623,7 @@
     },
     "_lpos": {
       "__type__": "cc.Vec3",
-      "x": 25,
+      "x": 0,
       "y": 0,
       "z": 0
     },
@@ -5664,7 +5664,7 @@
     },
     "_contentSize": {
       "__type__": "cc.Size",
-      "width": 72,
+      "width": 82.001953125,
       "height": 50.4
     },
     "_anchorPoint": {
@@ -5700,7 +5700,7 @@
       "b": 0,
       "a": 255
     },
-    "_string": "免费",
+    "_string": "免 费",
     "_horizontalAlign": 1,
     "_verticalAlign": 1,
     "_actualFontSize": 36,

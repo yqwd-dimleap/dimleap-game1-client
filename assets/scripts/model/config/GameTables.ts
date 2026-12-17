@@ -16,10 +16,11 @@ export interface HeroRow {
 export interface LevelRow { hp_multiplier: number; attack_multiplier: number; next_level_gold: number; next_level_fragments: number; can_upgrade: number }
 export interface ItemRow { name: string; tier: number; tier_name: string; item_type: string }
 export interface AIRow {
-    name: string; enemy_hero_level: number; hero_pool: string; aim_error_deg: number;
+    total_star_count: number; enemy_hero_level: number; hero_pool: string; aim_error_deg: number;
     power_error_ratio: number; zone_base: number; zone_bonus_points: number;
     contest_zone_bonus: number; displace_enemy_weight: number; action_point: number; ai_action_point: number;
 }
+export type AIRuntime = Omit<AIRow, 'total_star_count'>;
 export interface RankRow { name: string; division_start: number; min_stars: number; max_stars: number; stars_per_division: number; is_repeating: number; repeat_start: number; name_template: string; ai_difficulty_id: number }
 export interface MeritReward { id: number; requiredMerit: number; items: readonly { id: number; amount: number }[] }
 export interface RankingReward { id: number; name: string; minRank: number; maxRank: number; items: readonly { id: number; amount: number }[] }
@@ -58,9 +59,8 @@ export function parseHeroPool(value: string, label = 'hero_pool'): readonly Hero
     if (typeof value !== 'string' || !/^[1-9]\d*(?:\|[1-9]\d*)*$/.test(value))
         throw new Error(`${label}: expected pipe-separated numeric hero IDs`);
     const ids = value.split('|').map(Number);
-    // The AI pool comes from ai_difficulty_config.hero_pool and shares the 8-slot
-    // lineup ceiling, so a tier may list up to 8 candidate heroes.
-    if (ids.length > 8) throw new Error(`${label}: supports at most 8 heroes`);
+    // A difficulty may offer nine candidate heroes even though the player lineup has eight slots.
+    if (ids.length > 9) throw new Error(`${label}: supports at most 9 heroes`);
     if (new Set(ids).size !== ids.length) throw new Error(`${label}: duplicate hero IDs`);
     const heroes = ids.map(id => HERO_BY_TABLE_ID[String(id)]);
     if (heroes.some(hero => !hero)) throw new Error(`${label}: unknown hero ID`);
@@ -146,7 +146,7 @@ export class GameTables {
         this.levels = table('hero_level_config', documents.hero_level_config, ['hp_multiplier', 'attack_multiplier'], ['next_level_gold', 'next_level_fragments'], [], ['can_upgrade']);
         this.items = table('item_config', documents.item_config, [], ['tier'], ['name', 'tier_name', 'item_type']);
         this.ai = table('ai_difficulty_config', documents.ai_difficulty_config,
-            ['enemy_hero_level'], ['enemy_hero_level', 'action_point', 'ai_action_point'], ['name', 'hero_pool']);
+            ['enemy_hero_level'], ['total_star_count', 'enemy_hero_level', 'action_point', 'ai_action_point'], ['hero_pool']);
         // max_stars intentionally permits -1 for the last, unbounded rank.
         this.ranks = table('rank_config', documents.rank_config, ['stars_per_division'], ['min_stars', 'division_start', 'repeat_start', 'ai_difficulty_id'], ['name', 'name_template'], ['is_repeating']);
         this.maxHeroLevel = Object.keys(this.levels).length;
@@ -178,8 +178,12 @@ export class GameTables {
                 if (!Number.isFinite(row[field]) || row[field] < 0 || (field === 'power_error_ratio' && row[field] > 1))
                     throw new Error(`ai_difficulty_config/${id}/${field}: invalid number`);
             parseHeroPool(row.hero_pool, `ai_difficulty_config/${id}/hero_pool`);
-            if (row.action_point < 6 || row.action_point > 12) throw new Error(`ai_difficulty_config/${id}/action_point: expected 6..12`);
-            if (row.ai_action_point < 3 || row.ai_action_point > 12) throw new Error(`ai_difficulty_config/${id}/ai_action_point: expected 3..12`);
+        }
+        let previousTotalStars = -1;
+        for (const [id, row] of this.aiEntries()) {
+            if (row.total_star_count <= 0 || row.total_star_count <= previousTotalStars)
+                throw new Error(`ai_difficulty_config/${id}/total_star_count: thresholds must be positive and strictly increasing`);
+            previousTotalStars = row.total_star_count;
         }
         let previousMax = -1;
         for (const [id, row] of this.rankEntries()) {
@@ -309,15 +313,25 @@ export class GameTables {
         this.wheelGroups = Object.freeze(frozenGroups);
     }
     hero(id: HeroId): Readonly<HeroRow> { return this.heroes[HERO_TABLE_IDS[id]]; }
-    heroPool(row: Readonly<AIRow>): readonly HeroId[] { return parseHeroPool(row.hero_pool); }
+    heroPool(row: Readonly<AIRuntime>): readonly HeroId[] { return parseHeroPool(row.hero_pool); }
     level(level: number): Readonly<LevelRow> { return this.levels[Math.max(1, Math.min(this.maxHeroLevel, Number.isFinite(level) ? Math.floor(level) : 1))]; }
     canUpgrade(level: number): boolean { return !!this.levels[level]?.can_upgrade && !!this.levels[level + 1]; }
     private rankEntries(): [string, Readonly<RankRow>][] { return Object.entries(this.ranks).sort((a, b) => a[1].min_stars - b[1].min_stars); }
+    private aiEntries(): [string, Readonly<AIRow>][] {
+        return Object.entries(this.ai).sort((a, b) => a[1].total_star_count - b[1].total_star_count || Number(a[0]) - Number(b[0]));
+    }
+    difficulty(stars: number): { id: number; row: Readonly<AIRow> } {
+        const value = Math.max(0, Number.isFinite(stars) ? Math.floor(stars) : 0);
+        const entries = this.aiEntries();
+        const selected = entries.find(([, row]) => value <= row.total_star_count) ?? entries[entries.length - 1];
+        if (!selected) throw new Error('No AI difficulty config');
+        return { id: Number(selected[0]), row: selected[1] };
+    }
     rank(stars: number): { id: number; name: string; row: Readonly<RankRow>; ai: Readonly<AIRow> } {
         const value = Math.max(0, Number.isFinite(stars) ? Math.floor(stars) : 0);
         const [id, row] = this.rankEntries().find(([, r]) => value >= r.min_stars && (r.max_stars === -1 || value <= r.max_stars))!;
         const n = row.repeat_start + Math.floor((value - row.min_stars) / row.stars_per_division);
-        return { id: Number(id), name: row.name_template.replace('{name}', row.name).replace('{n}', String(n)), row, ai: this.ai[row.ai_difficulty_id] };
+        return { id: Number(id), name: row.name_template.replace('{name}', row.name).replace('{n}', String(n)), row, ai: this.difficulty(value).row };
     }
     rewardText(reward: MeritReward): string { return reward.items.map(item => `${this.items[item.id].name} ×${item.amount}`).join('、'); }
     wheelGroup(id: number): Readonly<WheelRewardGroup> {

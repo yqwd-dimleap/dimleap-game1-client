@@ -198,7 +198,6 @@ export class DeploymentController {
         this.state.quiet = 0;
         this.state.blueDraftCostsCommitted = false;
         this.state.cardSelectionPointsClaimed = false;
-        this.state.cardSelectionFreeRerollUsed = false;
         this.state.cardSelectionPointBonus = Math.floor(this.state.budget.maximum[0] / 2);
         this.state.turnRemaining = TURN_DURATION_SECONDS;
         this.state.draftCandidates = this.drawCandidates();

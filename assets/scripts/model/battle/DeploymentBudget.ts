@@ -9,7 +9,7 @@ export class DeploymentBudget {
     constructor(blue: readonly (HeroId | null)[], red: readonly (HeroId | null)[],
         actionPoints: readonly [number, number] = [RULES.actionPoints, RULES.actionPoints]) {
         const normalize = (value: number, fallback: number): number =>
-            Number.isFinite(value) ? Math.max(3, Math.min(12, Math.floor(value))) : fallback;
+            Number.isFinite(value) ? Math.max(0, Math.floor(value)) : fallback;
         this.maximum = [normalize(actionPoints[0], RULES.actionPoints), normalize(actionPoints[1], RULES.actionPoints)];
         this.remaining = [this.maximum[0], this.maximum[1]];
         // The player lineup and AI difficulty pool are already the authority on what

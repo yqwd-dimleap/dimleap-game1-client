@@ -5,7 +5,7 @@ export type RoundWinner = Team | 'draw';
 export const ROUND_SETTLEMENT_DELAY = 1;
 export interface RoundResolution {
     round: number;
-    winner: RoundWinner;
+    winner: Team;
     replay: boolean;
     score: readonly [number, number];
     seriesWinner: Team | null;
@@ -24,7 +24,7 @@ export function livesBeforeRound(
     ];
 }
 
-/** Best-of-N series. A draw replays the same round and never consumes a decisive round. */
+/** Best-of-N series. A round draw is awarded to the player (blue team). */
 export class BattleSeries {
     private round = 1;
     private wins: [number, number] = [0, 0];
@@ -60,13 +60,11 @@ export class BattleSeries {
 
     record(winner: RoundWinner): RoundResolution {
         const round = this.round;
-        if (winner === 'draw') {
-            return { round, winner, replay: true, score: this.score, seriesWinner: null, seriesComplete: false };
-        }
-        this.wins[winner]++;
+        const resolvedWinner: Team = winner === 'draw' ? 0 : winner;
+        this.wins[resolvedWinner]++;
         const seriesWinner = this.winner;
         const seriesComplete = seriesWinner !== null;
         if (!seriesComplete) this.round++;
-        return { round, winner, replay: false, score: this.score, seriesWinner, seriesComplete };
+        return { round, winner: resolvedWinner, replay: false, score: this.score, seriesWinner, seriesComplete };
     }
 }

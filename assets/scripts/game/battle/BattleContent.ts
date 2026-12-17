@@ -23,6 +23,7 @@ export const BATTLE_TROOP_PATHS: Record<string, string> = {
 /** Authored effects stay remote and are requested only for participating heroes. */
 export const HERO_MELEE_EFFECTS: Partial<Record<HeroId, string>> = {
     lvbu: 'heroes/animations/lvbu/Y_lvbu_tx', liubei: 'heroes/animations/liubei/Y_liubei_tx',
+    guanyu: 'heroes/animations/guanyu/Y_guanyu_tx', zhangfei: 'heroes/animations/zhangfei/Y_zhangfei_tx',
     zhouyu: 'heroes/animations/zhouyu/Y_zhouyu_tx', dianwei: 'heroes/animations/dianwei/Y_dianwei_tx',
     cike: 'heroes/animations/cike/B_cike_tx',
 };

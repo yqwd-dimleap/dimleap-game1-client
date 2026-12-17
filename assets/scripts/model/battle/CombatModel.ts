@@ -3,7 +3,7 @@ import { deploymentTroopCount, heroStats, heroStatsWithZoneBonus } from '../hero
 import { bonusAt, clamp, Deployment, distance, HeroId, HEROES, Point, Team, Zone, ZONES } from '../config/PrototypeConfig';
 import { attackTiming, CIKE_TIMING, MINE_BLINK_SECONDS, MINE_FUSE_SECONDS, ProjectileKind, rangedAttack } from './CombatTiming';
 import { APPROACH_SLOPE, attackAligned, CombatBounds, CombatObstacle, combatSpawn, createCombatMovementScratch,
-    engagementGoal, meleeHits, moveCombatUnits, segmentIntersectsObstacle, SteeringState, sweepCircle,
+    createCombatNavigation, engagementGoal, meleeHits, moveCombatUnits, segmentIntersectsObstacle, SteeringState, sweepCircle,
     UNIT_RADIUS, UNIT_SPACING } from './CombatCollision';
 import { CombatSpatial } from './CombatSpatial';
 
@@ -104,6 +104,7 @@ export class CombatModel {
         this.obstacles = options.obstacles ?? [];
         this.contactDetonatesMines = options.contactDetonatesMines ?? true;
         this.bounds = { ...(options.bounds ?? { x: rules.width / 2 - 20, y: rules.height / 2 - 20, centerX: rules.centerX, centerY: rules.centerY }) };
+        const navigation = this.obstacles.length ? createCombatNavigation(this.bounds, this.obstacles) : undefined;
         // Movement bounds exclude a body margin; range always uses the actual board size.
         this.arena = { ...(options.arena ?? this.config.arena) };
         const bx = this.bounds.x, by = this.bounds.y, cx = this.bounds.centerX ?? 0, cy = this.bounds.centerY ?? 0;
@@ -120,7 +121,7 @@ export class CombatModel {
                 const spawn = combatSpawn({
                     x: clamp(token.x + Math.cos(angle) * radius, cx - bx, cx + bx),
                     y: clamp(token.y + Math.sin(angle) * radius, cy - by, cy + by),
-                }, enemies, this.bounds, this.obstacles);
+                }, enemies, this.bounds, this.obstacles, navigation);
                 const initialAction: UnitAction = token.hero === 'jiantalou' || token.hero === 'dilei' ||
                     token.hero === 'cike' ? 'idle' : 'walk';
                 this.units.push({ ...spawn, id: this.units.length + 1, team: token.team, hero: token.hero,

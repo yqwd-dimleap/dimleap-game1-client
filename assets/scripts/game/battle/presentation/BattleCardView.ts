@@ -1,9 +1,10 @@
-import { _decorator, Component, Button, Label, Sprite, SpriteFrame, isValid } from 'cc';
+import { _decorator, Color, Component, Button, Label, Sprite, SpriteFrame, isValid } from 'cc';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
 import { HeroId } from '../../../model/battle/types';
 import { heroCardTier, heroStats } from '../../../model/hero/HeroProgress';
 import { AudioService } from '../../../audio/AudioService';
 export type BattleCardFrames = Partial<Record<1 | 2 | 3 | 4, SpriteFrame>>;
+const DISABLED_GRAY_TINT = new Color(100, 100, 100, 255);
 @_decorator.ccclass('BattleCardView')
 export class BattleCardView extends Component {
     private ui?: ViewNodes;
@@ -30,8 +31,10 @@ export class BattleCardView extends Component {
         ui.at('hero/amoutn_icon/amount', Label).string = "+" + String(hero.count);
         ui.at('hero/action_point', Label).string = String(hero.cost);
         this.getComponent(Button)!.interactable = enabled;
-        for (const sprite of this.node.getComponentsInChildren(Sprite))
+        for (const sprite of this.node.getComponentsInChildren(Sprite)) {
             sprite.grayscale = grayscale;
+            sprite.color = grayscale ? DISABLED_GRAY_TINT : Color.WHITE;
+        }
     }
     dispose(): void { if (this.choose && isValid(this.node, true)) this.node.off(Button.EventType.CLICK, this.choose); this.choose = undefined; }
     onDestroy(): void { this.dispose(); }

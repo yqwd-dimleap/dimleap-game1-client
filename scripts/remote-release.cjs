@@ -17,6 +17,7 @@ function usage() {
         '  node scripts/remote-release.cjs verify [--out <dir>]',
         '',
         'stage never overwrites an existing remote_v<version> directory.',
+        'When --min-package includes older releases, stage keeps their MD5 bundle config names as aliases to the new metadata.',
         'activate/rollback only rewrite config/remote_version.json; uploaded bundles are immutable.',
     ].join('\n'));
 }
@@ -52,6 +53,23 @@ function version(value, label = 'version') {
     const normalized = value.trim().replace(/^v/i, '');
     if (!versionPattern.test(normalized)) throw new Error(`invalid ${label}: ${value}`);
     return normalized;
+}
+
+function compareVersions(left, right) {
+    const a = left.split(/[._-]/).filter(Boolean);
+    const b = right.split(/[._-]/).filter(Boolean);
+    const length = Math.max(a.length, b.length);
+    for (let i = 0; i < length; i++) {
+        const av = a[i] === undefined ? '0' : a[i];
+        const bv = b[i] === undefined ? '0' : b[i];
+        if (av === bv) continue;
+        const an = /^\d+$/.test(av) ? Number(av) : NaN;
+        const bn = /^\d+$/.test(bv) ? Number(bv) : NaN;
+        if (Number.isFinite(an) && Number.isFinite(bn) && an !== bn) return an < bn ? -1 : 1;
+        if (Number.isFinite(an) !== Number.isFinite(bn)) return Number.isFinite(an) ? 1 : -1;
+        return av.localeCompare(bv) < 0 ? -1 : 1;
+    }
+    return 0;
 }
 
 function resolvePath(value, fallback) {
@@ -115,10 +133,14 @@ function remoteDirectory(output, selectedVersion) {
     return path.join(output, `remote_v${selectedVersion}`, 'remote');
 }
 
-function bundleHasConfig(directory, name) {
+function bundleConfigFiles(directory, name) {
     const bundleDirectory = path.join(directory, name);
     const files = fs.existsSync(bundleDirectory) ? fs.readdirSync(bundleDirectory) : [];
-    return files.some(file => /^config\.[0-9a-f]{5,32}\.json$/.test(file));
+    return files.filter(file => /^config\.[0-9a-f]{5,32}\.json$/.test(file)).sort();
+}
+
+function bundleHasConfig(directory, name) {
+    return bundleConfigFiles(directory, name).length > 0;
 }
 
 function assertBundleConfig(directory, name) {
@@ -127,6 +149,53 @@ function assertBundleConfig(directory, name) {
     throw new Error(
         `missing MD5 bundle config for ${name} at ${bundleDirectory}; enable md5Cache before building`,
     );
+}
+
+function releasedVersions(output) {
+    if (!fs.existsSync(output)) return [];
+    return fs.readdirSync(output, { withFileTypes: true })
+        .filter(entry => entry.isDirectory() && /^remote_v[A-Za-z0-9][A-Za-z0-9._-]*$/.test(entry.name))
+        .map(entry => version(entry.name.slice('remote_v'.length)))
+        .sort(compareVersions);
+}
+
+function addCompatibilityConfigAliases(
+    output,
+    target,
+    selectedVersion,
+    bundles,
+    minPackageVersion,
+    maxPackageVersion,
+) {
+    const releases = releasedVersions(output);
+    const aliases = [];
+    for (const name of bundles) {
+        const nativeFiles = bundleConfigFiles(target, name);
+        if (nativeFiles.length !== 1) {
+            throw new Error(
+                `expected one MD5 bundle config for ${name} at ${path.join(target, name)}, found ${nativeFiles.length}`,
+            );
+        }
+        const nativeFile = nativeFiles[0];
+        const legacyFiles = new Set();
+        for (const releaseVersion of releases) {
+            if (compareVersions(releaseVersion, selectedVersion) >= 0) continue;
+            if (compareVersions(releaseVersion, minPackageVersion) < 0) continue;
+            if (maxPackageVersion && compareVersions(releaseVersion, maxPackageVersion) > 0) continue;
+            for (const file of bundleConfigFiles(remoteDirectory(output, releaseVersion), name)) {
+                legacyFiles.add(file);
+            }
+        }
+        for (const legacyFile of legacyFiles) {
+            if (legacyFile === nativeFile) continue;
+            const destination = path.join(target, name, legacyFile);
+            if (!fs.existsSync(destination)) {
+                fs.copyFileSync(path.join(target, name, nativeFile), destination, fs.constants.COPYFILE_EXCL);
+            }
+            aliases.push({ bundle: name, file: legacyFile, source: nativeFile });
+        }
+    }
+    return aliases;
 }
 
 function stage(command, options) {
@@ -154,14 +223,22 @@ function stage(command, options) {
         .map(([name, value]) => [name, version(value, `${name} version`)]));
     const fallback = options.fallback ? version(options.fallback, 'fallback')
         : previous || existing?.fallback || selectedVersion;
-    const minPackageVersion = options.minPackage
-        ? version(options.minPackage, 'min-package') : selectedVersion;
-    const maxPackageVersion = options.maxPackage
-        ? version(options.maxPackage, 'max-package')
+    const minPackageVersion = options['min-package']
+        ? version(options['min-package'], 'min-package') : selectedVersion;
+    const maxPackageVersion = options['max-package']
+        ? version(options['max-package'], 'max-package')
         : existing?.max_package_version ? version(existing.max_package_version, 'max-package') : undefined;
     if (maxPackageVersion && maxPackageVersion !== minPackageVersion &&
-        maxPackageVersion.localeCompare(minPackageVersion, undefined, { numeric: true }) < 0)
+        compareVersions(maxPackageVersion, minPackageVersion) < 0)
         throw new Error(`invalid package compatibility range: ${minPackageVersion}..${maxPackageVersion}`);
+    const configAliases = addCompatibilityConfigAliases(
+        output,
+        target,
+        selectedVersion,
+        bundles,
+        minPackageVersion,
+        maxPackageVersion,
+    );
     const updatedAt = new Date().toISOString();
     const release = {
         schema: 1,
@@ -169,6 +246,7 @@ function stage(command, options) {
         generatedAt: updatedAt,
         source: path.relative(projectRoot, source),
         bundles,
+        configAliases,
         ...inspectRemote(target),
     };
     writeJson(path.join(path.dirname(target), 'release.json'), release);
@@ -195,6 +273,9 @@ function stage(command, options) {
     writeJson(manifestPath(output), manifest);
     console.log(`[remote] staged ${selectedVersion}: ${bundles.length} bundles, ${release.files} files, ${release.bytes} bytes`);
     console.log(`[remote] digest ${release.sha256}`);
+    if (configAliases.length) {
+        console.log(`[remote] compatibility config aliases: ${configAliases.map(({ bundle, file }) => `${bundle}/${file}`).join(', ')}`);
+    }
     console.log(`[remote] upload ${path.dirname(target)}/ -> cos://<bucket>/<cdn-root>/remote_v${selectedVersion}/`);
     console.log(`[remote] upload ${manifestPath(output)} -> cos://<bucket>/<cdn-root>/config/remote_version.json`);
 }
@@ -218,6 +299,18 @@ function activate(command, options, rollback) {
     }));
     for (const [name, selectedBundleVersion] of Object.entries(nextBundles)) {
         assertBundleConfig(remoteDirectory(output, selectedBundleVersion), name);
+    }
+    const releaseFile = path.join(path.dirname(targetDirectory), 'release.json');
+    if (fs.existsSync(releaseFile)) {
+        const release = JSON.parse(fs.readFileSync(releaseFile, 'utf8'));
+        for (const alias of release.configAliases || []) {
+            const nativeFile = path.join(targetDirectory, alias.bundle, alias.source);
+            const aliasFile = path.join(targetDirectory, alias.bundle, alias.file);
+            if (!fs.existsSync(nativeFile) || !fs.existsSync(aliasFile) ||
+                !fs.readFileSync(aliasFile).equals(fs.readFileSync(nativeFile))) {
+                throw new Error(`compatibility config alias is incomplete: ${alias.bundle}/${alias.file}`);
+            }
+        }
     }
     const manifest = {
         ...existing,
@@ -245,6 +338,18 @@ function verify(options) {
     if (!checks.length) throw new Error('manifest has no bundle mappings');
     for (const [name, value] of checks) {
         assertBundleConfig(remoteDirectory(output, version(value, `${name} version`)), name);
+    }
+    const currentDirectory = remoteDirectory(output, selected);
+    const releaseFile = path.join(path.dirname(currentDirectory), 'release.json');
+    if (!fs.existsSync(releaseFile)) throw new Error(`release metadata not found: ${releaseFile}`);
+    const release = JSON.parse(fs.readFileSync(releaseFile, 'utf8'));
+    for (const alias of release.configAliases || []) {
+        const nativeFile = path.join(currentDirectory, alias.bundle, alias.source);
+        const aliasFile = path.join(currentDirectory, alias.bundle, alias.file);
+        if (!fs.existsSync(nativeFile) || !fs.existsSync(aliasFile) ||
+            !fs.readFileSync(aliasFile).equals(fs.readFileSync(nativeFile))) {
+            throw new Error(`compatibility config alias is incomplete: ${alias.bundle}/${alias.file}`);
+        }
     }
     console.log(`[remote] verified current=${selected}, ${checks.length} bundle mappings`);
     if (manifest.min_package_version || manifest.max_package_version) {

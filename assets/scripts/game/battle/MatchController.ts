@@ -1,6 +1,6 @@
 import { BattleHUDView } from './presentation/BattleHUDView';
 import { GameTables } from '../../model/config/GameTables';
-import type { AIRow } from '../../model/config/GameTables';
+import type { AIRuntime } from '../../model/config/GameTables';
 import { MatchView } from './presentation/MatchView';
 import { MatchOverlayHandoff } from './MatchOverlayHandoff';
 import { VSView } from './presentation/VSView';
@@ -129,8 +129,8 @@ export class MatchController extends Component {
     private model: CombatModel | null = null;
     private effects: Effect[] = [];
 
-    private enemyAI?: Readonly<AIRow>;
-    private battleDifficulty?: Readonly<AIRow>;
+    private enemyAI?: Readonly<AIRuntime>;
+    private battleDifficulty?: Readonly<AIRuntime>;
     private levels: Partial<Record<HeroId, number>> = {};
     private hand?: BattleHandPanel;
 
@@ -232,7 +232,6 @@ export class MatchController extends Component {
             const playerActionPoints = actionConfig?.action_point ?? difficulty.actionPoint ?? RULES.actionPoints;
             const aiActionPoints = actionConfig?.ai_action_point ?? playerActionPoints;
             this.battleDifficulty = Object.freeze({
-                name: difficulty.name,
                 enemy_hero_level: difficulty.enemyHeroLevel,
                 hero_pool: difficulty.heroPool.join('|'),
                 aim_error_deg: difficulty.aimErrorDeg,
@@ -548,6 +547,7 @@ export class MatchController extends Component {
             this.seriesFinalized = false;
             this.session.playerTimeouts = 0;
             this.session.draftCardUnlocks = [true, true, false, false, false, false];
+            this.session.cardSelectionFreeRerollUsed = false;
         }
         const startingTeam = this.series.startingTeam;
         this.revision++; this.throwInput?.cancel(); this.camera?.frame('overview', 0);
@@ -581,7 +581,6 @@ export class MatchController extends Component {
         this.session.activeCardIndex = 0;
         this.session.cardSelectionAdPending = false;
         this.session.cardSelectionPointsClaimed = false;
-        this.session.cardSelectionFreeRerollUsed = false;
         this.session.cardSelectionPointBonus = Math.floor(blueActionPoints / 2);
         this.session.blueDraftCostsCommitted = false;
         this.session.mode = mode; this.session.turn = startingTeam; this.session.phase = 'overview'; this.session.timer = 0;
@@ -943,9 +942,10 @@ export class MatchController extends Component {
         this.session.phase = 'result'; this.hand!.node.active = false;
         this.throwInput?.cancel(); PhysicsSystem2D.instance.enable = false;
         const resolution = this.series.record(roundWinner);
+        const resolvedWinner = resolution.winner;
         const summary = this.model?.summary() ?? { count: [0, 0], hp: [0, 0] };
         this.hud.turn(this.session.turn, false);
-        this.hud.setSeriesLives(livesBeforeRound(this.series.lives, roundWinner, this.series.maxLives));
+        this.hud.setSeriesLives(livesBeforeRound(this.series.lives, resolvedWinner, this.series.maxLives));
         this.hud.hideRoundTurn(true);
         // Lock movable battle elements, but leave actor animation tracks untouched.
         for (const token of this.session.tokens) token.setPlaybackScale(0);
@@ -956,7 +956,7 @@ export class MatchController extends Component {
         this.scheduleOnce(() => {
             if (presentation !== this.roundPresentationSerial || !isValid(this, true) ||
                 this.leaving || this.session.phase !== 'result') return;
-            this.playRoundSettlement(roundWinner, resolution, summary);
+            this.playRoundSettlement(resolvedWinner, resolution, summary);
         }, ROUND_SETTLEMENT_DELAY);
         if (DEBUG) {
             console.info('[Battle] round', JSON.stringify({
@@ -966,7 +966,7 @@ export class MatchController extends Component {
         }
     }
 
-    private playRoundSettlement(roundWinner: Team | 'draw',
+    private playRoundSettlement(roundWinner: Team,
         resolution: ReturnType<BattleSeries['record']>,
         summary: { count: number[]; hp: number[] }): void {
         const match = this.match;
@@ -974,11 +974,11 @@ export class MatchController extends Component {
         if (DEBUG) console.info('[Battle] round-settlement-open', JSON.stringify({
             round: resolution.round, winner: roundWinner, delay: ROUND_SETTLEMENT_DELAY,
         }));
-        AudioService.play(roundWinner === 0 ? 'roundWon' : roundWinner === 1 ? 'roundLost' : 'popupShow', .58, 0);
+        AudioService.play(roundWinner === 0 ? 'roundWon' : 'roundLost', .58, 0);
         void this.runRoundPresentation(roundWinner, resolution, summary);
     }
 
-    private async runRoundPresentation(roundWinner: Team | 'draw',
+    private async runRoundPresentation(roundWinner: Team,
         resolution: ReturnType<BattleSeries['record']>,
         summary: { count: number[]; hp: number[] }): Promise<void> {
         let view: RoundSettlementView | undefined;

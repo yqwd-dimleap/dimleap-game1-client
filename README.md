@@ -106,7 +106,7 @@ Gravity Engine 只随抖音小游戏构建加载。客户端从 `/auth/login` �
 └─ remote_v1.3.0/remote/<bundle>/
 ```
 
-启动时 `RemoteVersionManager` 先拉取 `<platform-remote-base>/config/remote_version.json`，再让每个远程 Bundle 从 `remote_v<version>/remote/<bundle>/` 加载。清单按平台域名分别部署；`app.json` 的 `remoteVersion` 是首次安装、清单不可用且本地没有有效缓存时使用的主包兜底版本。
+启动时 `RemoteVersionManager` 先拉取 `<platform-remote-base>/config/remote_version.json`，再让每个远程 Bundle 从 `remote_v<version>/remote/<bundle>/` 加载。清单按平台域名分别部署；`app.json` 的 `remoteVersion` 是首次安装、清单不可用且本地没有有效缓存时使用的主包兜底版本，也会与清单的 `min_package_version` 比较。它不是单纯的展示字段，兼容热更时不要为了远端版本号去修改它并重发主包。
 
 每次发布新远程资源：
 
@@ -116,6 +116,8 @@ npm run verify:remote
 ```
 
 脚本会在 `release/` 生成新的 `remote_v1.3.0/remote/`、发布摘要和 `config/remote_version.json`。它拒绝覆盖已存在的版本目录。先上传整个新版本目录，再最后上传版本清单，避免玩家提前看到半成品。
+
+已发布主包的 Cocos `settings` 会固定记录每个远程 Bundle 的 MD5 配置文件名，例如 `config_bundle` 请求 `config.9fb67.json`。修改配置数据后，新构建可能改为生成 `config.8487c.json`。声明兼容旧主包时，`stage` 会按 `--min-package` 到当前版本的范围收集旧版本配置名，把新版本的原生配置元数据复制到这些旧文件名下。例如 `--min-package 1.2.12` 生成的 `1.2.13` 同时包含内容相同的 `config.8487c.json` 和 `config.9fb67.json`；旧主包仍加载 `1.2.13` 中的新数据，不需要修改 `app.json` 或重新提审。`min_package_version` 必须按实际数据格式和主包代码兼容性设置，不能仅为了热更绕过不兼容检查。
 
 回滚只改版本清单，不删除或重传远程文件：
 
