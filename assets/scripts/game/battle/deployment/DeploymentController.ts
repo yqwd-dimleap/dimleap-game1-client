@@ -28,6 +28,7 @@ export interface DeploymentPorts {
     reinforce(point: Point): void;
     prepareTurn(): void;
     introReady(): boolean;
+    turnClockEnabled(): boolean;
     clockPaused(): boolean;
     shotSettled(bonuses: readonly [number, number]): void;
     turnCountdown(team: Team, remaining: number, total: number): void;
@@ -96,6 +97,10 @@ export class DeploymentController {
         return this.state.phase !== 'combat' && this.state.phase !== 'finishing';
     }
     private updateTurnClock(dt: number): boolean {
+        if (!this.ports.turnClockEnabled()) {
+            this.ports.hideTurnCountdown();
+            return false;
+        }
         if (!this.isTimedTurnPhase()) {
             this.ports.hideTurnCountdown();
             return false;

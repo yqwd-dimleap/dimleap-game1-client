@@ -1,3 +1,5 @@
+import { GM_VISIBLE } from './Gm';
+
 export const TUTORIAL_VERSION = 1;
 
 export interface TutorialSave {
@@ -16,6 +18,7 @@ export interface TutorialStorage {
 /** Device-local onboarding state: a fresh install must warm remote content again. */
 export class TutorialStateStore {
     private readonly key = 'runestone.tutorial.v1';
+    private readonly forceKey = 'runestone.tutorial.force.v1';
     constructor(private storage: TutorialStorage) {}
 
     read(): TutorialSave | null {
@@ -34,8 +37,31 @@ export class TutorialStateStore {
     }
 
     needsTutorial(): boolean {
+        return this.forceForTesting() || !this.completed();
+    }
+
+    completed(): boolean {
         const value = this.read();
-        return !value?.completed || value.version < TUTORIAL_VERSION;
+        return !!value?.completed && value.version >= TUTORIAL_VERSION;
+    }
+
+    forceForTesting(): boolean {
+        if (!GM_VISIBLE) return false;
+        try {
+            return this.storage.getItem(this.forceKey) === '1';
+        } catch {
+            return false;
+        }
+    }
+
+    setForceForTesting(enabled: boolean): void {
+        if (!GM_VISIBLE) return;
+        try {
+            if (enabled) this.storage.setItem(this.forceKey, '1');
+            else this.storage.removeItem(this.forceKey);
+        } catch (error) {
+            console.warn('[Tutorial] test switch write failed', error);
+        }
     }
 
     complete(): boolean {

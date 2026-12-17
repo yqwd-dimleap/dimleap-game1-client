@@ -162,6 +162,26 @@ export class BattleHandPanel extends Component {
         if (this.node.isValid) this.node.active = false;
     }
 
+    get candidateTarget(): Node | undefined {
+        return this.candidates.find(view => {
+            if (!view.node.activeInHierarchy) return false;
+            return view.getComponent(Button)?.interactable === true;
+        })?.node;
+    }
+
+    get unlockTarget(): Node | undefined {
+        return this.lockButtons.find(node => node.activeInHierarchy);
+    }
+
+    get refreshTarget(): Node | undefined {
+        if (this.buttonFreeRefresh?.activeInHierarchy) return this.buttonFreeRefresh;
+        return this.buttonRefresh?.activeInHierarchy ? this.buttonRefresh : undefined;
+    }
+
+    get startTarget(): Node | undefined {
+        return this.buttonStart?.activeInHierarchy ? this.buttonStart : undefined;
+    }
+
     dispose(): void {
         this.bindings.splice(0).forEach(unbind => unbind());
         this.candidates.forEach(view => view.dispose());

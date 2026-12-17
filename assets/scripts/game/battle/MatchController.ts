@@ -66,6 +66,7 @@ import { ToastService } from '../../ui/common/ToastService';
 const { ccclass } = _decorator;
 interface Effect extends AttackEvent { life: number }
 const MATCH_FADE_SECONDS = .18;
+type TutorialStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 @ccclass('MatchController')
 export class MatchController extends Component {
@@ -80,9 +81,10 @@ export class MatchController extends Component {
         botPlan: (available, usedHeroes) => this.botPlan(available, usedHeroes), label: (key, value) => this.label(key, value), refreshHud: () => this.refreshHud(),
         cancelInput: () => this.throwInput?.cancel(), blocked: () => this.paused || this.gmVisible,
         introReady: () => this.hud.introReady,
+        turnClockEnabled: () => !GameApp.instance.isTutorialBattle,
         clockPaused: () => this.session.cardSelectionAdPending,
         launch: (token, shot) => {
-            this.tutorialGuide?.hideShootGuide();
+            this.beginTutorialExplanation();
             AudioService.play('slingRelease', .7, 90);
             this.sling().release(); this.camera?.frame('flight'); token.node.setParent(this.tokenRoot, true); token.launch(shot.vx, shot.vy);
         },
@@ -93,7 +95,7 @@ export class MatchController extends Component {
             this.deploymentFx?.reinforce(point);
         },
         prepareTurn: () => this.prepareTurn(), snapshot: () => this.getSnapshot(),
-        shotSettled: bonuses => { if (this.tutorialStage === 'shoot' && bonuses[0] > 0) this.finishTutorialGuide(); },
+        shotSettled: () => { },
         turnCountdown: (team, remaining, total) => this.hud.countdown(team, remaining, total),
         hideTurnCountdown: () => this.hud.hideCountdown(),
         onPlayerTimeout: () => this.handlePlayerTimeout(),
@@ -169,7 +171,8 @@ export class MatchController extends Component {
     private matchStage = 'matching';
     private lastDrawSoundPoint?: Point;
     private tutorialGuide?: NewbieGuideView;
-    private tutorialStage: 'none' | 'welcome' | 'select' | 'shoot-prompt' | 'shoot' | 'done' = 'none';
+    private tutorialStep: TutorialStep | 'none' | 'done' = 'none';
+    private tutorialShown = 0;
     private readonly beginNextRound = (): void => {
         if (!this.loaded || this.leaving || this.seriesFinalized || this.session.phase !== 'result') return;
         this.reset('battle', true);
@@ -221,7 +224,8 @@ export class MatchController extends Component {
             await this.loadTutorialGuide(resources);
             if (!isValid(this, true) || this.leaving) return;
             if (tutorialBattle) {
-                this.tutorialStage = 'welcome';
+                this.tutorialStep = 1;
+                this.tutorialShown = 0;
             }
             await app.prepareSession();
             const cloudBattle = app.battleStart;
@@ -370,9 +374,9 @@ export class MatchController extends Component {
             this.hand = handRoot.getComponent(BattleHandPanel) ?? undefined;
             if (!this.hand) throw new Error('BattleHand requires BattleHandPanel');
             this.hand.initialize({
-                selectCandidate: hero => this.deploymentFlow.selectCardCandidate(hero),
+                selectCandidate: hero => this.selectDraftCandidate(hero),
                 watchRewarded: (action, cardIndex) => this.watchDraftReward(action, cardIndex),
-                freeReroll: () => { this.deploymentFlow.useFreeCardReroll(); },
+                freeReroll: () => this.useFreeDraftReroll(),
                 startBattle: () => this.finishCardSelection(false),
             }, cardPrefab, icons, cardFrames);
             // refreshHud owns visibility; keep the authored panel hidden during VS and round intros.
@@ -386,7 +390,6 @@ export class MatchController extends Component {
                     ? { x: this.session.pending.node.position.x, y: this.session.pending.node.position.y } : null,
                 (dx, dy) => this.aim(dx, dy), (dx, dy) => this.release(dx, dy), () => this.clearAim(), this.camera.camera, this.node,
                 () => {
-                    this.tutorialGuide?.hideShootGuide();
                     this.mapView?.setAimPreview(true);
                 });
             game.on(Game.EVENT_HIDE, this.onHide, this); game.on(Game.EVENT_SHOW, this.onShow, this);
@@ -428,8 +431,6 @@ export class MatchController extends Component {
             this.reset('battle');
             if (tutorialBattle) {
                 this.hud.hideRoundTurn();
-                if (this.tutorialStage === 'welcome') this.tutorialGuide?.showWelcome();
-                else if (this.tutorialStage === 'select') this.tutorialGuide?.showSelectHero();
             }
             this.interactiveAt = this.clock();
             StartupTrace.mark('battle-interactive');
@@ -487,48 +488,45 @@ export class MatchController extends Component {
     private async loadTutorialGuide(resources: ResourceScope): Promise<void> {
         const app = GameApp.instance;
         if (!app.isTutorialBattle || this.tutorialGuide) return;
-        const [guidePrefab, maskPrefab, fingerGuidePrefab, fingerData] = await Promise.all([
+        const [guidePrefab, maskPrefab, handData, fingerData] = await Promise.all([
             resources.load(BUNDLES.battleRuntime, 'prefabs/tutorial/guide/NewbieGuide', Prefab, undefined, 'critical'),
             resources.load(BUNDLES.battleRuntime, 'prefabs/tutorial/guide/MaskLayer', Prefab, undefined, 'critical'),
-            resources.load(BUNDLES.battleRuntime, 'prefabs/tutorial/guide/FingerGuide', Prefab, undefined, 'critical'),
+            resources.load(BUNDLES.battleRuntime, 'animations/tutorial/shou/UI_shou', sp.SkeletonData, undefined, 'critical'),
             resources.load(BUNDLES.battleRuntime, 'animations/tutorial/finger/nu_lanaaa', sp.SkeletonData, undefined, 'critical'),
         ]);
         if (!isValid(this, true) || this.leaving) return;
         const mask = instantiate(maskPrefab);
         this.setUILayer(mask);
         this.node.addChild(mask);
-        const selectionGuide = instantiate(fingerGuidePrefab);
-        this.setUILayer(selectionGuide);
-        this.node.addChild(selectionGuide);
         const guide = instantiate(guidePrefab);
         this.setUILayer(guide);
         this.node.addChild(guide);
         const view = guide.addComponent(NewbieGuideView);
-        view.initialize(mask, selectionGuide, fingerData, () => {
-            if (this.tutorialStage !== 'welcome' || !isValid(this, true)) return;
-            this.tutorialStage = 'select';
-            this.tutorialGuide?.hideGuide();
-            if (this.loaded) this.tutorialGuide?.showSelectHero();
-        });
+        view.initialize(mask, handData, fingerData);
         this.tutorialGuide = view;
     }
 
-    private beginTutorialShoot(): void {
-        if (this.tutorialStage !== 'select' || !this.tutorialGuide) return;
-        this.tutorialStage = 'shoot-prompt';
-        this.tutorialGuide.hideSelectionGuide();
-        this.mapView?.setTutorialPulse(true);
-        this.scheduleOnce(() => this.mapView?.setTutorialPulse(false), 1);
-        this.tutorialGuide.showShootPrompt(() => {
-            if (this.tutorialStage !== 'shoot-prompt' || !isValid(this, true)) return;
-            this.tutorialStage = 'shoot';
-            this.tutorialGuide?.showShootGuide(this.sling().node.worldPosition);
-        });
+    private setTutorialStep(step: TutorialStep | 'done'): void {
+        if (this.tutorialStep === step) return;
+        this.tutorialStep = step;
+        this.tutorialShown = 0;
+    }
+
+    private beginTutorialExplanation(): void {
+        if (!GameApp.instance.isTutorialBattle || this.tutorialStep !== 8 || !this.tutorialGuide) return;
+        this.setTutorialStep(9);
+        const sling = this.sling().node;
+        this.tutorialGuide.showExplanation(8, 2, () => {
+            if (this.tutorialStep !== 9) return;
+            this.tutorialStep = 'done';
+            this.tutorialShown = 0;
+        }, sling.getChildByName('shotSpine') ?? sling);
     }
 
     private finishTutorialGuide(): void {
-        if (this.tutorialStage === 'done' || this.tutorialStage === 'none') return;
-        this.tutorialStage = 'done';
+        if (this.tutorialStep === 'done' || this.tutorialStep === 'none') return;
+        this.tutorialStep = 'done';
+        this.tutorialShown = 0;
         this.tutorialGuide?.hideGuide();
     }
 
@@ -715,8 +713,37 @@ export class MatchController extends Component {
     }
 
     private availableCards(): HeroId[] { return this.deploymentFlow.availableCards(); }
+    private selectDraftCandidate(hero: HeroId): void {
+        const tutorial = GameApp.instance.isTutorialBattle;
+        const step = this.tutorialStep;
+        if (tutorial && step !== 'none' && step !== 'done' && step >= 1 && step <= 6 &&
+            step !== 1 && step !== 2 && step !== 5) return;
+        const before = this.session.draftCards.filter(Boolean).length;
+        this.deploymentFlow.selectCardCandidate(hero);
+        if (this.session.draftCards.filter(Boolean).length === before) return;
+        if (tutorial) {
+            if (step === 1) this.setTutorialStep(2);
+            else if (step === 2) this.setTutorialStep(3);
+            else if (step === 5) this.setTutorialStep(6);
+        }
+        this.refreshHud();
+    }
+
+    private useFreeDraftReroll(): void {
+        const rerolled = this.deploymentFlow.useFreeCardReroll();
+        if (rerolled && GameApp.instance.isTutorialBattle && this.tutorialStep === 4) {
+            this.setTutorialStep(5);
+        }
+        this.refreshHud();
+    }
+
     private switchSelectedCard(index: number): void {
+        const previous = this.session.activeCardIndex;
         this.deploymentFlow.selectHandIndex(index);
+        if (this.session.activeCardIndex !== previous && GameApp.instance.isTutorialBattle &&
+            this.tutorialStep === 7) {
+            this.setTutorialStep(8);
+        }
         this.refreshHud();
     }
     private finishCardSelection(autoSelect = true): void {
@@ -726,12 +753,27 @@ export class MatchController extends Component {
             return;
         }
         if (this.deploymentFlow.finishCardSelection(autoSelect)) {
-            if (GameApp.instance.isTutorialBattle && this.session.turn === 0) this.beginTutorialShoot();
+            if (GameApp.instance.isTutorialBattle && this.session.turn === 0 && this.tutorialStep === 6) {
+                this.setTutorialStep(7);
+            }
             this.refreshHud();
         }
     }
     private async watchDraftReward(action: DraftRewardKind, cardIndex?: number): Promise<boolean> {
         if (this.session.phase !== 'card-selection' || this.session.cardSelectionAdPending) return false;
+        if (GameApp.instance.isTutorialBattle && this.tutorialStep === 3 &&
+            action === 'unlock' && cardIndex === 2) {
+            const unlocked = this.deploymentFlow.unlockCardSelectionSlot(cardIndex);
+            if (unlocked) this.setTutorialStep(4);
+            this.refreshHud();
+            return unlocked;
+        }
+        if (GameApp.instance.isTutorialBattle && this.tutorialStep === 4 && action === 'reroll') {
+            this.deploymentFlow.rerollCardCandidates();
+            this.setTutorialStep(5);
+            this.refreshHud();
+            return true;
+        }
         this.session.cardSelectionAdPending = true;
         this.refreshHud();
         try {
@@ -751,15 +793,15 @@ export class MatchController extends Component {
         }
     }
     private selectHero(hero: HeroId): void {
-        const selecting = this.session.phase === 'selecting';
         this.lastDrawSoundPoint = undefined;
         this.deploymentFlow.selectHero(hero);
-        if (selecting && this.session.phase === 'framing') {
-            this.beginTutorialShoot();
-        }
     }
     private aim(dx: number, dy: number): void {
         if (!this.session.pending || (this.session.phase !== 'ready' && this.session.phase !== 'ai')) return;
+        if (GameApp.instance.isTutorialBattle && this.tutorialStep === 8 &&
+            this.session.turn === 0 && this.session.phase === 'ready') {
+            this.beginTutorialExplanation();
+        }
         const previous = this.lastDrawSoundPoint;
         const movement = previous ? Math.hypot(dx - previous.x, dy - previous.y) : Math.hypot(dx, dy);
         if (movement >= 8) {
@@ -1030,8 +1072,7 @@ export class MatchController extends Component {
         if (reward.ok && winner === 0) AudioService.play('coinMultiple', .4, 0);
         if (app.isTutorialBattle) {
             app.completeTutorial();
-            this.tutorialStage = 'done';
-            this.tutorialGuide?.hideGuide();
+            this.finishTutorialGuide();
         }
         const formatDetail = (value: FinishMatchResult): string =>
             `系列赛 ${resolution.score[0]} : ${resolution.score[1]}\n剩余兵量 ${summary.count[0]} : ${summary.count[1]}\n${value.ok
@@ -1069,15 +1110,7 @@ export class MatchController extends Component {
         void SceneFlow.instance.prepareHome().catch(error => {
             console.warn('[Battle] home preload deferred:', error);
         });
-        if (app.isTutorialBattle && winner === 0 && this.tutorialGuide) {
-            await this.tutorialGuide.showVictory();
-            if (!isValid(this, true) || this.leaving) return;
-            this.tutorialGuide.hideGuide();
-            if (!settlementReady) {
-                this.hud.status(detail);
-                void this.returnHome();
-            }
-        } else if (!settlementReady) {
+        if (!settlementReady) {
             this.hud.status(`${detail}\n结算界面加载失败，即将返回大厅`);
             this.scheduleOnce(() => {
                 if (isValid(this, true) && !this.leaving) void this.returnHome();
@@ -1140,9 +1173,10 @@ export class MatchController extends Component {
     private refreshHud(): void {
         const deploying = ['selecting', 'framing', 'ready', 'settling', 'ai'].includes(this.session.phase);
         const drafting = this.session.phase === 'card-selection';
+        const tutorial = GameApp.instance.isTutorialBattle;
         this.hud.turn(this.session.turn, deploying && !drafting);
-        if (drafting || (this.session.turn === 0 &&
-            (this.session.phase === 'selecting' || this.session.phase === 'framing' || this.session.phase === 'ready'))) {
+        if (!tutorial && (drafting || (this.session.turn === 0 &&
+            (this.session.phase === 'selecting' || this.session.phase === 'framing' || this.session.phase === 'ready')))) {
             this.hud.countdown(this.session.turn, this.session.turnRemaining, TURN_DURATION_SECONDS);
         } else {
             this.hud.hideCountdown();
@@ -1163,6 +1197,59 @@ export class MatchController extends Component {
             this.session.activeCardIndex,
             showSelectedCards,
         );
+        this.refreshTutorialGuide();
+    }
+
+    private refreshTutorialGuide(): void {
+        const guide = this.tutorialGuide;
+        if (!guide || !GameApp.instance.isTutorialBattle) return;
+        const step = this.tutorialStep;
+        if (step === 'none' || step === 'done' || step === 9) return;
+        if (step >= 1 && step <= 6) {
+            if (this.session.phase !== 'card-selection') {
+                this.tutorialShown = 0;
+                guide.hideGuide();
+                return;
+            }
+            if (this.tutorialShown === step) return;
+            const target = this.tutorialDraftTarget(step);
+            if (!target) return;
+            this.tutorialShown = step;
+            guide.showForcedStep(step - 1, target, 10);
+            return;
+        }
+        if (step === 7) {
+            if (this.session.turn !== 0 || this.session.phase !== 'ready') {
+                this.tutorialShown = 0;
+                guide.hideGuide();
+                return;
+            }
+            if (this.tutorialShown === 7) return;
+            const target = this.world.selectedHeroCarousel.node;
+            if (!target.activeInHierarchy) return;
+            this.tutorialShown = 7;
+            guide.showSwipeGuide(6, target);
+            return;
+        }
+        if (step === 8) {
+            if (this.session.turn !== 0 || this.session.phase !== 'ready') {
+                this.tutorialShown = 0;
+                guide.hideGuide();
+                return;
+            }
+            if (this.tutorialShown === 8) return;
+            this.tutorialShown = 8;
+            const sling = this.sling().node;
+            guide.showSlingGuide(7, sling.getChildByName('shotSpine') ?? sling);
+        }
+    }
+
+    private tutorialDraftTarget(step: TutorialStep): Node | undefined {
+        if (step === 1 || step === 2 || step === 5) return this.hand?.candidateTarget;
+        if (step === 3) return this.hand?.unlockTarget;
+        if (step === 4) return this.hand?.refreshTarget;
+        if (step === 6) return this.hand?.startTarget;
+        return undefined;
     }
     private handlePlayerTimeout(): boolean {
         this.session.playerTimeouts++;
@@ -1191,6 +1278,7 @@ export class MatchController extends Component {
     getSnapshot(): object {
         return {
             matchStage: this.matchStage, hand: this.session.hand, enemyHand: this.session.enemyHand, revision: this.revision,
+            tutorialStep: this.tutorialStep,
             draftCandidates: this.session.draftCandidates, draftCards: this.session.draftCards,
             draftCardUnlocks: this.session.draftCardUnlocks, activeCardIndex: this.session.activeCardIndex,
             cardSelectionAdPending: this.session.cardSelectionAdPending,

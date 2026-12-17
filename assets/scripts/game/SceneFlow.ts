@@ -107,7 +107,7 @@ export class SceneFlow {
                 const loads = [
                     scope.load(BUNDLES.battleRuntime, 'prefabs/tutorial/guide/NewbieGuide', Prefab, undefined, 'critical'),
                     scope.load(BUNDLES.battleRuntime, 'prefabs/tutorial/guide/MaskLayer', Prefab, undefined, 'critical'),
-                    scope.load(BUNDLES.battleRuntime, 'prefabs/tutorial/guide/FingerGuide', Prefab, undefined, 'critical'),
+                    scope.load(BUNDLES.battleRuntime, 'animations/tutorial/shou/UI_shou', sp.SkeletonData, undefined, 'critical'),
                     scope.load(BUNDLES.battleRuntime, 'animations/tutorial/finger/nu_lanaaa', sp.SkeletonData, undefined, 'critical'),
                     scope.load(BUNDLES.battleRuntime, 'prefabs/tutorial/map/map_1_1', Prefab, undefined, 'critical'),
                 ];

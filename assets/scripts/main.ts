@@ -6,6 +6,7 @@ import { StartupTrace } from './core/StartupTrace';
 import { HOME_READY_EVENT, LOBBY_VISIBLE_EVENT, StartupFlow } from './game/StartupFlow';
 import { ToastService } from './ui/common/ToastService';
 import { DEBUG } from 'cc/env';
+import { GM_VISIBLE } from './core/Gm';
 const { ccclass } = _decorator;
 @ccclass('BootController')
 export class BootController extends Component {
@@ -22,7 +23,47 @@ export class BootController extends Component {
         game.frameRate = 30;
         (game as any).on(HOME_READY_EVENT, this.onHomeReady, this);
         (globalThis as any).__runeStartup = { snapshot: () => StartupTrace.snapshot() };
+        if (GM_VISIBLE) this.installTutorialTestSwitch();
         director.once(Director.EVENT_AFTER_DRAW, this.afterFirstDraw, this);
+    }
+    private installTutorialTestSwitch(): void {
+        if (typeof document === 'undefined' || typeof document.createElement !== 'function' || !document.body) return;
+        const id = 'rune-tutorial-test-switch';
+        document.getElementById(id)?.remove();
+        const button = document.createElement('button');
+        button.id = id;
+        button.type = 'button';
+        Object.assign(button.style, {
+            position: 'fixed',
+            right: '16px',
+            bottom: '16px',
+            zIndex: '2147483000',
+            padding: '9px 16px',
+            borderRadius: '999px',
+            border: '1px solid rgba(255,255,255,.35)',
+            color: '#fff',
+            font: '600 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+            cursor: 'pointer',
+            boxShadow: '0 6px 18px rgba(0,0,0,.35)',
+            transition: 'background .15s ease, border-color .15s ease',
+        });
+        const render = (): void => {
+            const forced = GameApp.instance.tutorial.forceForTesting();
+            button.textContent = `新手引导测试：${forced ? '开' : '关'}`;
+            button.style.background = forced ? '#166534' : '#1f2937';
+            button.style.borderColor = forced ? '#4ade80' : 'rgba(255,255,255,.35)';
+            button.setAttribute('aria-pressed', String(forced));
+            button.title = forced
+                ? '已开启：进入战斗将强制播放新手引导'
+                : '已关闭：按正常新手存档决定是否进入引导';
+        };
+        button.addEventListener('click', () => {
+            const tutorial = GameApp.instance.tutorial;
+            tutorial.setForceForTesting(!tutorial.forceForTesting());
+            render();
+        });
+        render();
+        document.body.appendChild(button);
     }
     private afterFirstDraw(): void {
         StartupTrace.mark('boot-first-draw');

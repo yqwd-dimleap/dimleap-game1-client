@@ -159,13 +159,18 @@ export class GameApp {
                         heroes: this.heroes.snapshot(),
                         battle: this.battleStart,
                         tutorial: {
-                            completed: !this.tutorial.needsTutorial(),
+                            completed: this.tutorial.completed(),
+                            forced: this.tutorial.forceForTesting(),
                             battle: this.tutorialBattle,
                         },
                         configVersion: this.configVersion,
                         remoteVersion: this.res.remoteVersion,
                     }),
                     resetTutorial: () => this.tutorial.reset(),
+                    setTutorialTestMode: (enabled: boolean) => {
+                        this.tutorial.setForceForTesting(enabled);
+                        this.syncDebugState();
+                    },
                 };
             }
             StartupTrace.mark('tables-ready');
