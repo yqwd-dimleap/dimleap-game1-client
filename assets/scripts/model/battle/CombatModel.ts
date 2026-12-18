@@ -1,7 +1,7 @@
 import { BattleConfig, createBattleConfig } from './BattleConfig';
 import { deploymentTroopCount, heroStats, heroStatsWithZoneBonus } from '../hero/HeroProgress';
 import { bonusAt, clamp, Deployment, distance, HeroId, HEROES, Point, Team, Zone, ZONES } from '../config/PrototypeConfig';
-import { attackTiming, CIKE_TIMING, MINE_BLINK_SECONDS, MINE_FUSE_SECONDS, ProjectileKind, rangedAttack } from './CombatTiming';
+import { attackTiming, CIKE_TIMING, MINE_BLINK_SECONDS, ProjectileKind, rangedAttack } from './CombatTiming';
 import { APPROACH_SLOPE, attackAligned, CombatBounds, CombatObstacle, combatSpawn, createCombatMovementScratch,
     createCombatNavigation, engagementGoal, meleeHits, moveCombatUnits, segmentIntersectsObstacle, SteeringState, sweepCircle,
     UNIT_RADIUS, UNIT_SPACING } from './CombatCollision';
@@ -15,9 +15,7 @@ export interface UnitState extends Point {
     /** The attack clip has ended and this unit remains in idle until this model time. */
     attackRecoveryUntil?: number;
     targetId?: number;
-    /** Seconds left on a contacted mine's fuse; undefined when no fuse is armed. */
-    mineFuseRemaining?: number;
-    /** Seconds left in a mine's final blinking phase before detonation. */
+    /** Seconds left before a zero-health mine detonates. */
     mineBlinkRemaining?: number;
 }
 export interface AttackEvent {
@@ -29,7 +27,7 @@ export interface ProjectileState extends Point {
     id: number; attackerId: number; targetId: number; hero: HeroId; team: Team; from: Point; to: Point;
     elapsed: number; duration: number; attackDuration?: number; damage: number; splash: number; vx: number; vy: number;
     kind: ProjectileKind; arcHeight: number; radius: number;
-    hitRadius: number; maxTargets: number; seekTarget: boolean;
+    hitRadius: number; maxTargets: number; seekTarget: boolean; facingX: number;
 }
 interface PendingAttack { event: AttackEvent; due: number; projectileSpeed: number; facing: Point }
 interface CikeAssignment { target: UnitState; side: number; offsetY: number }
@@ -40,11 +38,8 @@ export interface CombatOptions {
     arena?: { width: number; height: number };
     config?: BattleConfig;
     obstacles?: readonly CombatObstacle[];
-    contactDetonatesMines?: boolean;
 }
 const unitId = (unit: UnitState): number => unit.id;
-/** Opposing bodies stop at UNIT_SPACING, so contact detection leaves a small tolerance. */
-const MINE_CONTACT_RADIUS = UNIT_SPACING + 4;
 const CIKE_ARRIVAL_OFFSET = 45;
 /** Wide enemy silhouettes need extra room so Cike does not teleport inside their bodies. */
 const CIKE_TARGET_ARRIVAL_OFFSET: Partial<Record<HeroId, number>> = { xiangbing: 60 };
@@ -73,7 +68,6 @@ export class CombatModel {
     private cikeUntil = new Map<number, number>();
     private cikeAssignments = new Map<number, CikeAssignment>();
     private detonatedMines = new Set<number>();
-    private mineFuseUntil = new Map<number, number>();
     private mineBlinkUntil = new Map<number, number>();
     private navigationTargets = new Map<number, Point>();
     private goalCache = new Map<number, Point>();
@@ -82,7 +76,6 @@ export class CombatModel {
     private candidateHits: UnitState[] = [];
     private movementScratch = createCombatMovementScratch();
     private readonly obstacles: readonly CombatObstacle[];
-    private readonly contactDetonatesMines: boolean;
     private counts = [0, 0];
     private totalHp = [0, 0];
     private initialHp = [0, 0];
@@ -102,7 +95,6 @@ export class CombatModel {
         this.config = options.config ?? createBattleConfig(zones);
         const rules = this.config.rules;
         this.obstacles = options.obstacles ?? [];
-        this.contactDetonatesMines = options.contactDetonatesMines ?? true;
         this.bounds = { ...(options.bounds ?? { x: rules.width / 2 - 20, y: rules.height / 2 - 20, centerX: rules.centerX, centerY: rules.centerY }) };
         const navigation = this.obstacles.length ? createCombatNavigation(this.bounds, this.obstacles) : undefined;
         // Movement bounds exclude a body margin; range always uses the actual board size.
@@ -490,17 +482,6 @@ export class CombatModel {
                 }
                 continue;
             }
-            // Melee troops step onto a mine to detonate it rather than stopping at weapon reach.
-            if (!ranged && target.hero === 'dilei') {
-                if (best > 1e-3) {
-                    unit.action = 'walk';
-                    const amount = Math.min(hero.speed * dt, best);
-                    const goal = this.goalPoint(unit.id);
-                    goal.x = unit.x + (target.x - unit.x) / best * amount;
-                    goal.y = unit.y + (target.y - unit.y) / best * amount;
-                } else unit.action = 'idle';
-                continue;
-            }
             // Melee units must physically reach a clear side of a blocker. Otherwise a nearer
             // enemy behind a wall makes them stop against the wall and appear permanently stuck.
             const blocked = !ranged && this.obstacleBlocksMelee(unit, target);
@@ -633,57 +614,23 @@ export class CombatModel {
                     maxTargets: Math.max(1, shot.maxTargets ?? (event.splash > 0 ? Number.MAX_SAFE_INTEGER : 1)),
                     seekTarget: shot.seekTarget ?? false,
                     arcHeight: shot.arc ? Math.max(shot.minArcHeight ?? 80, d * (shot.arcHeightRatio ?? .45)) : 0,
-                    elapsed: 0, duration };
+                    elapsed: 0, duration, facingX: Math.sign(attack.facing.x) || 1 };
                 this.projectiles.push(projectile); this.events.push({ ...event, phase: 'launch', duration: projectile.duration });
             } else {
                 addDamage(target, event.damage, event.splash, Infinity); this.events.push({ ...event, phase: 'impact' });
             }
         }
         this.pending.length = pendingWrite;
-        // Enemy contact starts a 3-second countdown, followed by a 1-second blinking phase.
-        if (this.contactDetonatesMines) {
-            for (const mine of alive) {
-                if (!this.isMine(mine) || mine.hp <= 0 || this.detonatedMines.has(mine.id) ||
-                    this.mineFuseUntil.has(mine.id) || this.mineBlinkUntil.has(mine.id)) continue;
-                for (const enemy of alive) {
-                    if (enemy.team === mine.team || enemy.hp <= 0) continue;
-                    if (distance(mine, enemy) <= MINE_CONTACT_RADIUS + 1e-6) {
-                        this.mineFuseUntil.set(mine.id, this.elapsed + MINE_FUSE_SECONDS);
-                        mine.mineFuseRemaining = MINE_FUSE_SECONDS;
-                        mine.mineBlinkRemaining = undefined;
-                        break;
-                    }
-                }
-            }
-        }
         for (const unit of alive) {
             unit.hp = Math.max(0, unit.hp - (damage.get(unit.id) ?? 0));
         }
+        // A mine explodes only after its HP reaches zero and it blinks for one second.
+        // Blast damage that reduces another mine to zero starts the same one-second blink.
         const exploding: UnitState[] = [];
         for (const unit of this.units) {
             if (!this.isMine(unit) || this.detonatedMines.has(unit.id)) continue;
-            if (unit.hp <= 0) {
-                this.mineFuseUntil.delete(unit.id);
-                unit.mineFuseRemaining = undefined;
-                if (!this.mineBlinkUntil.has(unit.id)) {
-                    this.mineBlinkUntil.set(unit.id, this.elapsed + MINE_BLINK_SECONDS);
-                }
-            } else {
-                const fuseUntil = this.mineFuseUntil.get(unit.id);
-                if (fuseUntil !== undefined) {
-                    if (this.elapsed + 1e-8 >= fuseUntil) {
-                        this.mineFuseUntil.delete(unit.id);
-                        unit.mineFuseRemaining = undefined;
-                        if (!this.mineBlinkUntil.has(unit.id)) {
-                            this.mineBlinkUntil.set(unit.id, fuseUntil + MINE_BLINK_SECONDS);
-                        }
-                    } else {
-                        unit.mineFuseRemaining = fuseUntil - this.elapsed;
-                        unit.mineBlinkRemaining = undefined;
-                    }
-                } else {
-                    unit.mineFuseRemaining = undefined;
-                }
+            if (unit.hp <= 0 && !this.mineBlinkUntil.has(unit.id)) {
+                this.mineBlinkUntil.set(unit.id, this.elapsed + MINE_BLINK_SECONDS);
             }
             const blinkUntil = this.mineBlinkUntil.get(unit.id);
             if (blinkUntil === undefined) {
@@ -696,7 +643,6 @@ export class CombatModel {
                 unit.mineBlinkRemaining = undefined;
                 exploding.push(unit);
             } else {
-                unit.mineFuseRemaining = undefined;
                 unit.mineBlinkRemaining = remaining;
             }
         }
@@ -704,9 +650,7 @@ export class CombatModel {
             const mine = exploding[index];
             if (this.detonatedMines.has(mine.id)) continue;
             this.detonatedMines.add(mine.id);
-            this.mineFuseUntil.delete(mine.id);
             this.mineBlinkUntil.delete(mine.id);
-            mine.mineFuseRemaining = undefined;
             mine.mineBlinkRemaining = undefined;
             mine.hp = 0; mine.action = 'idle';
             const hero = this.stats(mine);
@@ -730,8 +674,6 @@ export class CombatModel {
                 if (enemy.hp <= 0 || distance(enemy, mine) > radius + 1e-6) continue;
                 enemy.hp = Math.max(0, enemy.hp - amount);
                 if (enemy.hero === 'dilei' && enemy.hp <= 0 && !this.detonatedMines.has(enemy.id)) {
-                    this.mineFuseUntil.delete(enemy.id);
-                    enemy.mineFuseRemaining = undefined;
                     if (!this.mineBlinkUntil.has(enemy.id)) {
                         this.mineBlinkUntil.set(enemy.id, this.elapsed + MINE_BLINK_SECONDS);
                         enemy.mineBlinkRemaining = MINE_BLINK_SECONDS;

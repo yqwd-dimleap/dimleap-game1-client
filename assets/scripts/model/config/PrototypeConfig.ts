@@ -27,9 +27,9 @@ const PRESENTATION: Record<HeroId, { glyph: string; role: string; description: s
     zhouyu: { glyph: '周', role: '近战群攻', description: '近身释放火焰，攻击聚集的敌人。', splash: 64 },
     xiaoqiao: { glyph: '小', role: '远程英雄', description: '以风势牵制敌军，为队伍提供支援。' },
     dianwei: { glyph: '典', role: '近战猛将', description: '手持双戟突入前线，持续压制敌人。' },
-    jiantalou: { glyph: '塔', role: '远程建筑', description: '固定不动的箭塔，向射程内的敌军抛射箭矢。' },
-    huotongbing: { glyph: '铳', role: '远程火炮', description: '发射火铳炮弹，对落点周围的敌军造成伤害。', splash: 64 },
-    dilei: { glyph: '雷', role: '固定陷阱', description: '不会移动，敌军碰撞后倒计时 3 秒并闪烁 1 秒爆炸；自身生命归零时闪烁 1 秒爆炸。' },
+    jiantalou: { glyph: '塔', role: '远程建筑', description: '固定不动的箭塔，向射程内的敌军直线发射箭矢。' },
+    huotongbing: { glyph: '铳', role: '远程火炮', description: '直线发射火铳弹，对命中点周围的敌军造成伤害。', splash: 64 },
+    dilei: { glyph: '雷', role: '固定陷阱', description: '不会移动或攻击，受到伤害生命归零后闪烁 1 秒爆炸，对范围内的敌兵造成伤害并可引爆范围内的敌方地雷。' },
     xiangbing: { glyph: '象', role: '近战重兵', description: '生命厚重的近战兵种，冲入敌阵后持续攻击。' },
     cike: { glyph: '刺', role: '瞬移刺客', description: '无视距离传送到敌军位置，优先攻击当前 HP 更低的敌军。' },
 };

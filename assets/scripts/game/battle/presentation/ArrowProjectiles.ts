@@ -72,7 +72,7 @@ export class ArrowProjectiles {
             this.active.delete(id); this.release(node);
         }
         for (const projectile of projectiles) {
-            const art = this.assets.projectileArt(projectile.hero, projectile.kind);
+            const art = this.assets.projectileArt(projectile.hero, projectile.kind, false, projectile.facingX);
             if (!art) continue;
             let node = this.active.get(projectile.id);
             if (!node) { node = this.acquire(projectile.kind, art); this.active.set(projectile.id, node); }

@@ -31,7 +31,7 @@ export const HERO_MELEE_EFFECTS: Partial<Record<HeroId, string>> = {
 export const HERO_RANGED_ART: Partial<Record<HeroId, {
     path: string; flight: boolean; axis: number; impact: 'attack' | 'hit';
     flightCenter?: { x: number; y: number }; scale?: number; impactScale?: number;
-    flightDuration?: number; impactPlaybackRate?: number;
+    flightDuration?: number; impactPlaybackRate?: number; leftFlightClip?: 'attack' | 'attack2';
 }>> = {
     // Animated projectile centers in exported Spine coordinates; hit clips keep their own origin.
     sunquan: { path: 'heroes/animations/sunquan/Y_sunquan_tx', flight: true, axis: 90, impact: 'hit', flightCenter: { x: .1, y: -79.56 } },
@@ -43,7 +43,7 @@ export const HERO_RANGED_ART: Partial<Record<HeroId, {
     // B_gong_tx and B_huopaoche_tx both author their flight attack clip at 0.2667s.
     huopaoche: { path: 'heroes/animations/huopaoche/B_huopaoche_tx', flight: true, axis: 90, impact: 'hit', flightDuration: .2667 },
     jiantalou: { path: 'heroes/animations/jiantalou/B_jianta_tx', flight: true, axis: 90, impact: 'attack', scale: .55 },
-    huotongbing: { path: 'heroes/animations/huotongbing/B_huochongbing_tx', flight: true, axis: 90, impact: 'hit' },
+    huotongbing: { path: 'heroes/animations/huotongbing/B_huochongbing_tx', flight: true, axis: 90, impact: 'hit', leftFlightClip: 'attack2' },
 };
 /** Visual-only multipliers for shared projectile art; gameplay size and speed stay unchanged. */
 export const HERO_SHARED_PROJECTILE_SCALE: Partial<Record<HeroId, number>> = {

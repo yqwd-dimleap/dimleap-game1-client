@@ -21,6 +21,7 @@ export interface DeploymentPorts {
     spawnToken(team: Team, hero: HeroId, point: Point, live: boolean): TokenBody;
     botPlan(available: HeroId[], usedHeroes: readonly HeroId[]): Shot & { hero: HeroId };
     label(key: string, text: string): void;
+    toast(message: string): void;
     refreshHud(): void;
     cancelInput(): void;
     blocked(): boolean;
@@ -214,9 +215,17 @@ export class DeploymentController {
     }
     selectCardCandidate(hero: HeroId): void {
         if (this.state.phase !== 'card-selection' || this.ports.blocked() || this.state.cardSelectionAdPending) return;
+        if (!this.state.draftCandidates.includes(hero) || this.state.draftCards.includes(hero)) return;
+        if (HEROES[hero].cost > this.state.budget.remaining[0]) {
+            this.ports.toast('您的粮草不足！');
+            return;
+        }
         const slot = this.state.draftCards.findIndex((card, index) => !card && this.state.draftCardUnlocks[index]);
-        if (this.state.draftCandidates.includes(hero) && !this.state.draftCards.includes(hero) && slot >= 0 &&
-            this.state.budget.select(0, hero)) {
+        if (slot < 0) {
+            this.ports.toast('上阵格子不足，请解锁！');
+            return;
+        }
+        if (this.state.budget.select(0, hero)) {
             this.state.draftCards[slot] = hero;
             this.ports.refreshHud();
         }

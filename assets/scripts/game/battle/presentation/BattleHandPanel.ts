@@ -37,6 +37,7 @@ export class BattleHandPanel extends Component {
     private lockButtons: Node[] = [];
     private bindings: (() => void)[] = [];
     private busy = false;
+    private remaining = 0;
     private buttonAddPoints?: Node;
     private buttonRefresh?: Node;
     private buttonFreeRefresh?: Node;
@@ -118,16 +119,16 @@ export class BattleHandPanel extends Component {
         this.ui.path('select_card').active = true;
         this.ui.at('cards_info/LeftActionPoint', Label).string = `${points}/${maximum}`;
         this.busy = adPending;
+        this.remaining = remaining;
         this.draftCandidates = [...candidates];
         const selectedHeroes = new Set(selectedCards.filter((hero): hero is HeroId => !!hero));
         this.candidates.forEach((view, index) => {
             const hero = candidates[index];
             view.node.active = !!hero;
             if (hero) {
-                const affordable = HEROES[hero].cost <= remaining;
                 const selected = selectedHeroes.has(hero);
                 view.render(hero, levels[hero] ?? 1, this.icons[hero] ?? null,
-                    !this.busy && affordable && !selected, this.frames, selected);
+                    !this.busy && !selected, this.frames, selected);
             }
         });
         this.selectedSlots.forEach((slot, index) => {
@@ -163,8 +164,10 @@ export class BattleHandPanel extends Component {
     }
 
     get candidateTarget(): Node | undefined {
-        return this.candidates.find(view => {
+        return this.candidates.find((view, index) => {
             if (!view.node.activeInHierarchy) return false;
+            const hero = this.draftCandidates[index];
+            if (!hero || HEROES[hero].cost > this.remaining) return false;
             return view.getComponent(Button)?.interactable === true;
         })?.node;
     }
@@ -199,6 +202,7 @@ export class BattleHandPanel extends Component {
         this.draftCandidates = [];
         this.actions = undefined;
         this.busy = false;
+        this.remaining = 0;
     }
 
     onDestroy(): void { this.dispose(); }

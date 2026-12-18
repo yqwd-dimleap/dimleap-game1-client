@@ -146,7 +146,7 @@ export class TroopAssets {
         const data = this.data.get(id); if (!data) throw new Error(`兵种资源尚未开放：${id}`); return data;
     }
     attackEffect(id: HeroId): sp.SkeletonData | undefined { return HERO_MELEE_EFFECTS[id] ? this.heroEffects.get(id) : undefined; }
-    projectileArt(hero: HeroId, kind: ProjectileKind, impact = false): {
+    projectileArt(hero: HeroId, kind: ProjectileKind, impact = false, facingX = 1): {
         data: sp.SkeletonData; clip: string; native: boolean; axis: number; center?: { x: number; y: number };
         scale?: number; scaleMultiplier?: number; impactScale?: number; flightDuration?: number; impactPlaybackRate?: number;
     } | undefined {
@@ -156,7 +156,7 @@ export class TroopAssets {
             const data = this.heroEffects.get(hero);
             if (!data) throw new Error(`英雄攻击资源未加载：${hero}`);
             const center = art.flightCenter ?? setupCenter((data.skeletonJson as any)?.skeleton);
-            return { data, clip: impact ? art.impact : 'attack', native: true, axis: art.axis,
+            return { data, clip: impact ? art.impact : facingX < 0 ? art.leftFlightClip ?? 'attack' : 'attack', native: true, axis: art.axis,
                 scale: art.scale, impactScale: art.impactScale, flightDuration: art.flightDuration,
                 impactPlaybackRate: art.impactPlaybackRate,
                 ...(!impact && center ? { center } : {}) };

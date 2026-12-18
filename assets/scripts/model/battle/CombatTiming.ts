@@ -32,29 +32,28 @@ const RANGED: Partial<Record<HeroId, RangedAttack>> = {
     xiaoqiao: { kind: 'shell', speed: 340, arc: true, radius: 6, hitRadius: 52, maxTargets: 4, seekTarget: true },
     sunquan: { kind: 'shell', speed: 340, arc: true, radius: 6, launchX: 0, launchHeight: 100, launchLead: 57.74,
         hitRadius: 38, maxTargets: 3, seekTarget: true },
-    gongnuche: { kind: 'bolt', radius: 5, ...BOW_ARC, hitRadius: 42, maxTargets: 4, seekTarget: true },
+    gongnuche: { kind: 'bolt', speed: 300, arc: false, radius: 5, launchHeight: 50, hitRadius: 42, maxTargets: 4 },
     huopaoche: { kind: 'shell', radius: 6, ...BOW_ARC, hitRadius: 64, seekTarget: true },
-    // Arrow towers lob arrows like archers; the raised launch point matches the tower bow.
-    jiantalou: { kind: 'arrow', radius: 3, ...BOW_ARC, launchHeight: 68,
-        hitRadius: 30, maxTargets: 3, seekTarget: true },
-    // Fire-lance troops mirror the artillery arc, starting the shell at the muzzle height.
-    huotongbing: { kind: 'shell', radius: 6, ...BOW_ARC, launchHeight: 94, hitRadius: 64, seekTarget: true },
+    // Arrow towers fire straight from the raised bow toward the target.
+    jiantalou: { kind: 'arrow', speed: 300, arc: false, radius: 3, launchHeight: 68,
+        hitRadius: 30, maxTargets: 3 },
+    // Fire-lance troops fire straight from the muzzle and still damage enemies around the impact.
+    huotongbing: { kind: 'shell', speed: 300, arc: false, radius: 6, launchX: 60, launchHeight: 52, hitRadius: 64 },
 };
 export const rangedAttack = (hero: HeroId): RangedAttack | undefined => RANGED[hero];
 export const upwardAttack = (hero: HeroId): boolean => !!RANGED[hero]?.arc;
 /** Cike's teleport sequence keeps idle -> walk -> born -> attack readable before each strike. */
 export const CIKE_TIMING = Object.freeze({ idle: .25, walk: .6, born: .6 });
-/** Seconds an enemy must remain in contact before a mine's final blinking phase starts. */
-export const MINE_FUSE_SECONDS = 3;
-/** Seconds a mine keeps blinking after the fuse expires or its health reaches zero. */
+/** Seconds a mine keeps blinking after damage reduces its health to zero. */
 export const MINE_BLINK_SECONDS = 1;
 /** Ground movement and airborne height are separate; only landing can hit with a lobbed shot. */
-export function projectilePose(p: { hero?: HeroId; kind: ProjectileKind; x: number; y: number; vx: number; vy: number; elapsed: number; duration: number; arcHeight: number }): { x: number; y: number; angle: number } {
+export function projectilePose(p: { hero?: HeroId; kind: ProjectileKind; x: number; y: number; vx: number; vy: number; elapsed: number; duration: number; arcHeight: number; facingX?: number }): { x: number; y: number; angle: number } {
     const t = Math.max(0, Math.min(1, p.elapsed / p.duration));
     // Archers release above the body at the raised bow. Blend back to the target's
     // body height at landing; ground flight coordinates still own damage/collision.
     const shot = p.hero ? RANGED[p.hero] : undefined;
-    let launchX = shot?.launchX ?? 0, launchHeight = shot?.launchHeight ?? (p.kind === 'arrow' ? 50 : 22);
+    let launchX = (shot?.launchX ?? 0) * ((p.facingX ?? 1) < 0 ? -1 : 1),
+        launchHeight = shot?.launchHeight ?? (p.kind === 'arrow' ? 50 : 22);
     const landingHeight = 22;
     // Long authored projectiles start with their tail at the bow. Place their center
     // ahead along the initial tangent, then blend that offset to zero at landing.

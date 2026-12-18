@@ -12,7 +12,6 @@ const { ccclass } = _decorator;
 
 const DEFAULT_HEALTH_Y = 55;
 export const MINE_HEALTH_GAP = 15;
-export const MINE_FUSE_LABEL_OFFSET = 20;
 
 interface DamagePopup { node: Node; opacity: UIOpacity; age: number }
 
@@ -28,7 +27,6 @@ export class UnitView extends Component {
     private deathDuration = 0;
     private damageRoot?: Node;
     private damagePopups: DamagePopup[] = [];
-    private fuseLabel?: Label;
     static sortByDepth(views: Iterable<UnitView>, bulk = false, target: UnitView[] = []): void {
         // Unit roots are ground positions: draw higher Y first, then the foreground at lower Y.
         target.length = 0;
@@ -50,7 +48,7 @@ export class UnitView extends Component {
         if (ring) ring.active = privateDetails;
         if (healthNode) healthNode.active = privateDetails && BATTLE_FEEDBACK.healthBars;
         this.visual = this.node.getChildByName('SpineVisual')!.getComponent(TroopSpineView)!;
-        this.visual.configure(unit.hero, assets, unit.action === 'idle' ? 'idle' : 'walk',
+        this.visual.configure(unit.hero, assets, unit.hero === 'dilei' || unit.action === 'idle' ? 'idle' : 'walk',
             unit.facingX ?? 1, cached, batch, true);
         this.visual.setTeam(unit.team, assets);
         const g = privateDetails ? this.node.getChildByName('TeamRing')!.getComponent(Graphics)! : null;
@@ -72,7 +70,6 @@ export class UnitView extends Component {
                 for (const name of ['TeamRing', 'Health']) {
                     const detail = this.node.getChildByName(name); if (detail) detail.active = false;
                 }
-                this.hideMineFuse();
             }
             this.visual.setPlaybackScale(speed);
             this.node.active = elapsed - this.deathStarted + 1e-8 < this.deathDuration;
@@ -86,8 +83,7 @@ export class UnitView extends Component {
             const ring = this.node.getChildByName('TeamRing');
             if (ring) ring.active = false;
         }
-        const healthY = this.syncHealthHeight(unit, healthNode);
-        this.syncMineFuse(unit, healthY);
+        this.syncHealthHeight(unit, healthNode);
         if (!BATTLE_FEEDBACK.damageValues) this.clearDamagePopups();
         if (previousHp >= 0 && unit.hp < previousHp) {
             this.visual.playHit();
@@ -110,10 +106,11 @@ export class UnitView extends Component {
         const config = HEROES[unit.hero];
         const duration = this.attackDuration ??
             attackTiming(unit.hero, config.attackTier, config.attackRate, config.attackWait).duration;
-        if (attack) this.visual.play('attack', duration, serial !== this.attackSerial);
+        if (unit.hero === 'dilei') this.visual.play('idle');
+        else if (attack) this.visual.play('attack', duration, serial !== this.attackSerial);
         else if (walking) this.visual.play('walk', unit.hero === 'cike' ? CIKE_TIMING.walk : undefined);
         else if (born) this.visual.play('born', CIKE_TIMING.born);
-        else if (rangedAttack(unit.hero) || unit.hero === 'cike' || unit.hero === 'dilei') this.visual.play('idle');
+        else if (rangedAttack(unit.hero) || unit.hero === 'cike') this.visual.play('idle');
         else this.visual.wait();
         this.visual.setMineBlink(unit.hero === 'dilei' ? unit.mineBlinkRemaining : undefined);
         this.attackSerial = serial;
@@ -168,36 +165,6 @@ export class UnitView extends Component {
         const y = unit.hero === 'dilei' ? this.visual.setupTopY() + MINE_HEALTH_GAP : DEFAULT_HEALTH_Y;
         if (healthNode && healthNode.position.y !== y) healthNode.setPosition(0, y, 0);
         return y;
-    }
-    private syncMineFuse(unit: UnitState, healthY: number): void {
-        const remaining = unit.hero === 'dilei' && this.details && BATTLE_FEEDBACK.healthBars && unit.hp > 0
-            ? unit.mineFuseRemaining : undefined;
-        if (remaining === undefined || remaining <= 0) {
-            this.hideMineFuse();
-            return;
-        }
-        if (!this.fuseLabel || !isValid(this.fuseLabel.node, true)) {
-            const node = new Node('MineFuseLabel');
-            node.layer = this.node.layer;
-            this.node.addChild(node);
-            node.setPosition(0, healthY + MINE_FUSE_LABEL_OFFSET, 0);
-            node.addComponent(UITransform).setContentSize(64, 26);
-            const label = node.addComponent(Label);
-            label.fontSize = 20;
-            label.lineHeight = 24;
-            label.isBold = true;
-            label.color = new Color(255, 224, 72, 255);
-            label.enableOutline = true;
-            label.outlineColor = new Color(92, 28, 15, 255);
-            label.outlineWidth = 2;
-            this.fuseLabel = label;
-        }
-        this.fuseLabel.node.setPosition(0, healthY + MINE_FUSE_LABEL_OFFSET, 0);
-        this.fuseLabel.node.active = true;
-        this.fuseLabel.string = `${Math.max(1, Math.ceil(remaining - 1e-8))}s`;
-    }
-    private hideMineFuse(): void {
-        if (this.fuseLabel && isValid(this.fuseLabel.node, true)) this.fuseLabel.node.active = false;
     }
     private details = true;
 }

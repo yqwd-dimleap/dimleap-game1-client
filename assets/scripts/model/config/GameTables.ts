@@ -162,7 +162,7 @@ export class GameTables {
             const expectedTier = rangedAttack(HERO_BY_TABLE_ID[id]) ? 2 : 1;
             if (hero.attack_tier !== expectedTier)
                 throw new Error(`hero_config/${id}/attack_tier: does not match combat attack definition`);
-            // Mines are passive contact traps: they have no swing cadence and only detonate.
+            // Mines are passive traps: they have no swing cadence and only detonate at zero HP.
             const passiveMine = HERO_BY_TABLE_ID[id] === 'dilei' && hero.attack_rate_s === 0 && hero.attack_wait_s === 0;
             if (hero.attack_tier === 1 && !passiveMine && (hero.attack_rate_s <= 0 || hero.attack_wait_s !== 0))
                 throw new Error(`hero_config/${id}: melee requires attack_rate_s > 0 and attack_wait_s = 0`);

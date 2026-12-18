@@ -12,7 +12,7 @@ import { AudioService } from '../../../audio/AudioService';
 import { TroopAssets } from './TroopAssets';
 import { TroopSpineView } from './TroopSpineView';
 import { ArrowProjectiles } from './ArrowProjectiles';
-import { MINE_FUSE_LABEL_OFFSET, MINE_HEALTH_GAP } from './UnitView';
+import { MINE_HEALTH_GAP } from './UnitView';
 import {
     BATTLE_FEEDBACK, ENEMY_OUTLINE_SCALE_LIMIT, HIT_OPACITY_LIMIT, TROOP_SCALE_LIMIT, feedbackValue,
 } from './BattleFeedbackSettings';
@@ -33,10 +33,10 @@ export class HeroBattleGMPanel extends Component {
     private targetHp: number[] = [];
     private targetMaxHp: number[] = [];
     private targetDead: boolean[] = [];
+    private targetAttackSerial: number[] = [];
     private targetHuds: TargetHud[] = [];
     private actorHealthHud?: TargetHud;
     private healthHudRoot?: Node;
-    private actorFuseLabel?: Label;
     private damageRoot?: Node;
     private damagePopups: DamagePopup[] = [];
     private model?: CombatModel;
@@ -120,7 +120,6 @@ export class HeroBattleGMPanel extends Component {
             this.targets = [this.target];
             this.ensureTargets(3);
             this.ensureTargetHuds(3);
-            this.ensureActorFuseLabel();
             this.assets.setEnemyOutlineScale(this.enemyOutlineScale);
             this.arrows = new ArrowProjectiles(this.ui.path('Effects'), prefab, this.assets);
             AudioService.preloadCombat();
@@ -200,31 +199,12 @@ export class HeroBattleGMPanel extends Component {
         const bar = barNode.addComponent(Graphics);
         return { root, bar };
     }
-    private ensureActorFuseLabel(): void {
-        if (this.actorFuseLabel) return;
-        const node = new Node('MineFuseLabel');
-        node.layer = this.node.layer;
-        this.node.addChild(node);
-        node.addComponent(UITransform).setContentSize(80, 30);
-        const label = node.addComponent(Label);
-        label.fontSize = 22;
-        label.lineHeight = 26;
-        label.isBold = true;
-        label.color = new Color(255, 224, 72, 255);
-        label.enableOutline = true;
-        label.outlineColor = new Color(92, 28, 15, 255);
-        label.outlineWidth = 2;
-        label.string = '';
-        node.active = false;
-        this.actorFuseLabel = label;
-    }
     private status(text: string): void { this.ui.at('Status', Label).string = text; }
     private replay(): void {
         if (!this.ready || this.disposed) return;
         this.arrows!.clear(); this.accumulator = 0; this.serial = -1; this.launched = false;
         this.replayDelay = 0; this.actorDead = false;
         this.clearDamagePopups();
-        if (this.actorFuseLabel) this.actorFuseLabel.node.active = false;
         const stats = heroStats(this.selected, 1);
         const ranged = rangedAttack(this.selected);
         const isMine = this.selected === 'dilei';
@@ -252,7 +232,9 @@ export class HeroBattleGMPanel extends Component {
             const positions: [number, number][] = [[42, 28], [-68, 20], [128, 0]];
             positions.forEach(([dx, dy], index) => {
                 targetHeroes.push('shield');
-                units.push(make(index + 2, 'shield', this.facing * dx, -200 + dy));
+                const attacker = make(index + 2, 'shield', this.facing * dx, -200 + dy);
+                attacker.cooldown = 0; attacker.attackUntil = 0; attacker.attackRecoveryUntil = 0;
+                units.push(attacker);
             });
         } else if (isCike) {
             units.push(make(1, this.selected, 0, -200));
@@ -278,19 +260,19 @@ export class HeroBattleGMPanel extends Component {
         }
         const targetMaxHp = isCike ? Math.max(1, stats.damage)
             : Math.max(300, Math.ceil(stats.damage * 12));
+        if (isMine) { units[0].hp = stats.hp; units[0].maxHp = stats.hp; }
         for (let index = 1; index < units.length; index++) {
             units[index].hp = targetMaxHp; units[index].maxHp = targetMaxHp;
         }
         const config = isCike ? createBattleConfig([], { ...RULES, combatSeconds: Math.max(RULES.combatSeconds, cikeTargets.length * 5) }) : undefined;
-        this.model = new CombatModel([], [], {
-            units, bounds: { x: 330, y: 350, centerY: -200 }, config, contactDetonatesMines: !isCike,
-        });
+        this.model = new CombatModel([], [], { units, bounds: { x: 330, y: 350, centerY: -200 }, config });
         this.actor.configure(this.selected, this.assets, 'idle', this.facing, false, true, true);
         this.actor.setTeam(this.enemy ? 1 : 0, this.assets);
         this.actor.node.setPosition(units[0].x, units[0].y);
         this.targetHp = units.slice(1).map(unit => unit.hp);
         this.targetMaxHp = units.slice(1).map(unit => unit.maxHp);
         this.targetDead = units.slice(1).map(() => false);
+        this.targetAttackSerial = units.slice(1).map(() => -1);
         this.targets.forEach((view, index) => {
             if (index >= targetCount) return;
             const target = units[index + 1], hero = targetHeroes[index] ?? 'shield';
@@ -304,7 +286,7 @@ export class HeroBattleGMPanel extends Component {
         this.ui.at('Team/name', Label).string = this.enemy ? '阵营：红方' : '阵营：蓝方';
         this.applyPreviewScale();
         this.renderScaleInfo(stats.range);
-        const cadence = isMine ? '静止待机 / 敌兵碰撞 → 3 秒倒计时 → 闪烁 1 秒爆炸 / HP 归零 → 闪烁 1 秒爆炸'
+        const cadence = isMine ? '静止待机 / 受击 → HP 归零 → 闪烁 1 秒爆炸 / 范围内连锁爆炸'
             : isCike ? 'idle → walk → born → attack / 按敌兵 HP 从小到大瞬移'
             : ranged ? `攻击 → idle → ${stats.attackWait.toFixed(1)} 秒 → 下一击`
             : `attack → attack · 攻速 ${stats.attackRate.toFixed(1)} 次/秒`;
@@ -347,8 +329,7 @@ export class HeroBattleGMPanel extends Component {
     private syncActor(unit: UnitState): void {
         if (this.selected === 'cike' && this.model) this.updateCikeStatus(unit);
         this.actor.node.setPosition(unit.x, unit.y);
-        const healthY = this.updateActorHealthHud(unit);
-        this.syncMineFuse(unit, healthY);
+        this.updateActorHealthHud(unit);
         const mineBlink = this.selected === 'dilei' && (unit.mineBlinkRemaining ?? 0) > 0;
         if (unit.hp <= 0 && !mineBlink) {
             if (!this.actorDead) {
@@ -360,12 +341,13 @@ export class HeroBattleGMPanel extends Component {
         const attack = unit.action === 'attack', serial = unit.attackSerial ?? 0;
         this.actor.setFacing(unit.facingX ?? this.facing);
         const config = HEROES[unit.hero];
-        if (attack) this.actor.play('attack',
+        if (unit.hero === 'dilei') this.actor.play('idle');
+        else if (attack) this.actor.play('attack',
             attackTiming(unit.hero, config.attackTier, config.attackRate, config.attackWait).duration,
             serial !== this.serial);
         else if (unit.action === 'walk') this.actor.play('walk', unit.hero === 'cike' ? CIKE_TIMING.walk : undefined);
         else if (unit.action === 'born') this.actor.play('born', CIKE_TIMING.born);
-        else if (rangedAttack(unit.hero) || unit.hero === 'cike' || unit.hero === 'dilei') this.actor.play('idle');
+        else if (rangedAttack(unit.hero) || unit.hero === 'cike') this.actor.play('idle');
         else this.actor.wait();
         this.actor.setMineBlink(unit.hero === 'dilei' ? unit.mineBlinkRemaining : undefined);
         this.serial = serial;
@@ -386,20 +368,7 @@ export class HeroBattleGMPanel extends Component {
     private refreshActorHud(): void {
         const unit = this.model?.units[0];
         if (!unit) return;
-        const healthY = this.updateActorHealthHud(unit);
-        this.syncMineFuse(unit, healthY);
-    }
-    private syncMineFuse(unit: UnitState, healthY: number): void {
-        if (!this.actorFuseLabel) return;
-        const remaining = this.selected === 'dilei' && unit.hp > 0 && BATTLE_FEEDBACK.healthBars
-            ? unit.mineFuseRemaining : undefined;
-        if (remaining === undefined || remaining <= 0) {
-            this.actorFuseLabel.node.active = false;
-            return;
-        }
-        this.actorFuseLabel.node.active = true;
-        this.actorFuseLabel.node.setPosition(unit.x, healthY + MINE_FUSE_LABEL_OFFSET, 0);
-        this.actorFuseLabel.string = `${Math.max(1, Math.ceil(remaining - 1e-8))}s`;
+        this.updateActorHealthHud(unit);
     }
     private updateCikeStatus(unit: UnitState): void {
         if (!this.model || unit.targetId === this.cikeTargetId) return;
@@ -430,8 +399,18 @@ export class HeroBattleGMPanel extends Component {
             view.node.setPosition(unit.x, unit.y);
             this.updateTargetHud(index, unit);
             if (unit.hp <= 0 && !mineBlink) return;
-            view.play('idle');
+            const attack = unit.action === 'attack', serial = unit.attackSerial ?? 0;
+            if (this.selected === 'dilei' && attack) {
+                const config = HEROES[unit.hero];
+                view.setFacing(unit.facingX ?? -this.facing);
+                view.play('attack', attackTiming(unit.hero, config.attackTier, config.attackRate, config.attackWait).duration,
+                    serial !== this.targetAttackSerial[index]);
+            } else if (this.selected === 'dilei' && unit.action === 'walk') {
+                view.setFacing(unit.facingX ?? -this.facing);
+                view.play('walk');
+            } else view.play('idle');
             view.setMineBlink(unit.hero === 'dilei' ? unit.mineBlinkRemaining : undefined);
+            this.targetAttackSerial[index] = serial;
         });
     }
     private updateTargetHuds(): void {
