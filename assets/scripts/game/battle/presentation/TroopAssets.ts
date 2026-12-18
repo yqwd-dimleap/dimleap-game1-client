@@ -4,7 +4,7 @@ import { BUNDLES } from '../../../core/Bundles';
 import { DEPLOYABLE_HERO_IDS, HeroId, Team } from '../../../model/config/PrototypeConfig';
 import { TROOP_OUTLINE } from '../../../ui/theme/BattleTheme';
 import { ProjectileKind, rangedAttack, upwardAttack } from '../../../model/battle/CombatTiming';
-import { TOKEN_BASE_CLIPS, TOKEN_BASE_PATH } from './TokenBaseConfig';
+import { TOKEN_BASE_CLIPS, TOKEN_BASE_PATHS } from './TokenBaseConfig';
 import { SpineBatchRenderer } from './SpineBatchRenderer';
 import {
     BATTLE_TROOP_PATHS, HERO_MELEE_EFFECTS, HERO_RANGED_ART, HERO_SHARED_PROJECTILE_SCALE,
@@ -30,8 +30,10 @@ export class TroopAssets {
     reinforcement!: sp.SkeletonData;
     collisionDuration = 0;
     reinforcementDuration = 0;
-    tokenBase!: sp.SkeletonData;
+    private tokenBases: sp.SkeletonData[] = [];
     launchers!: readonly [sp.SkeletonData, sp.SkeletonData];
+    get tokenBase(): sp.SkeletonData { return this.tokenBases[0]; }
+    get tokenBaseVariants(): readonly sp.SkeletonData[] { return this.tokenBases; }
     get tokenBaseHeight(): number { return (this.tokenBase.skeletonJson as any).skeleton.height; }
     tokenBaseMountHeight(team: Team): number {
         const skin = team === 0 ? 'lan' : 'hong';
@@ -55,15 +57,19 @@ export class TroopAssets {
         const active = (): void => {
             if (generation !== this.loadGeneration) throw new Error('Troop resource loading cancelled');
         };
-        this.tokenBase = await res.load(BUNDLES.combatShared, `battle/${TOKEN_BASE_PATH}`, sp.SkeletonData, undefined, 'critical');
+        this.tokenBases = await Promise.all(TOKEN_BASE_PATHS.map(path =>
+            res.load(BUNDLES.combatShared, `battle/${path}`, sp.SkeletonData, undefined, 'critical')));
         active();
-        const base = this.tokenBase.getRuntimeData();
-        for (const clip of TOKEN_BASE_CLIPS) {
-            const animation = base?.findAnimation(clip);
-            if (!animation || (!clip.startsWith('idle') && !(animation.duration > 0))) throw new Error(`底座动画无效：${clip}`);
+        for (const [index, data] of this.tokenBases.entries()) {
+            const base = data.getRuntimeData(), path = TOKEN_BASE_PATHS[index];
+            for (const clip of TOKEN_BASE_CLIPS) {
+                const animation = base?.findAnimation(clip);
+                if (!animation || (!clip.startsWith('idle') && !(animation.duration > 0)))
+                    throw new Error(`底座动画无效：${path}/${clip}`);
+            }
+            for (const skin of ['lan', 'hong']) if (!base?.findSkin(skin)) throw new Error(`底座皮肤缺失：${path}/${skin}`);
+            if (!((data.skeletonJson as any).skeleton.height > 0)) throw new Error(`底座原始高度无效：${path}`);
         }
-        for (const skin of ['lan', 'hong']) if (!base?.findSkin(skin)) throw new Error(`底座皮肤缺失：${skin}`);
-        if (!(this.tokenBaseHeight > 0)) throw new Error('底座原始高度无效');
         this.launchers = await Promise.all([
             res.load(BUNDLES.combatShared, 'battle/animations/dangong/nu_lan', sp.SkeletonData, undefined, 'critical'),
             res.load(BUNDLES.combatShared, 'battle/animations/dangong/nu_hong', sp.SkeletonData, undefined, 'critical'),

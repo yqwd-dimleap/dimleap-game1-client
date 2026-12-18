@@ -1,5 +1,6 @@
 export interface StartupProgress { progress: number; message: string }
 export const HOME_READY_EVENT = 'rune:home-ready';
+export const BATTLE_READY_EVENT = 'rune:battle-ready';
 export const LOBBY_VISIBLE_EVENT = 'rune:lobby-visible';
 export interface StartupPorts {
     initialize(): Promise<void>;
@@ -29,21 +30,21 @@ export class StartupFlow {
             await this.ports.initialize();
             progress(0.08, '检查客户端版本');
             await this.ports.checkVersion();
-            progress(0.12, '预加载启动资源');
-            progress(0.32, '准备游戏会话与新手资源');
+            progress(0.10, '预加载启动资源');
+            progress(0.18, '准备游戏会话与新手资源');
             await Promise.all([
                 this.ports.preloadBootBundles(state => {
-                    progress(0.12 + 0.18 * state.progress, state.message);
+                    progress(0.10 + 0.08 * state.progress, state.message);
                 }),
-                this.ports.prepareSession().then(() => {
-                    progress(0.38, '游戏会话已就绪');
-                }),
-                this.ports.prepareTutorial(state => {
-                    progress(0.32 + 0.2 * state.progress, state.message);
+                this.ports.prepareSession().then(async () => {
+                    progress(0.18, '游戏会话已就绪');
+                    await this.ports.prepareTutorial(state => {
+                        progress(0.18 + 0.36 * state.progress, state.message);
+                    });
                 }),
             ]);
-            progress(0.58, '进入游戏');
-            await this.ports.enterHome(state => progress(0.58 + 0.42 * state.progress, state.message));
+            progress(0.54, '进入游戏');
+            await this.ports.enterHome(state => progress(0.54 + 0.44 * state.progress, state.message));
             progress(0.98, '准备显示界面');
         }).then(() => { active = false; this.pending = undefined; }, error => {
             active = false; this.pending = undefined; throw error;

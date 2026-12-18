@@ -18,11 +18,13 @@ export class TokenBaseView {
     private durations = new Map<BaseClip, number>();
     private bornUsesMount = false;
     private readonly skin: string;
-    constructor(private readonly node: Node, data: sp.SkeletonData, team: Team, placed = false) {
+    constructor(private readonly node: Node, private readonly bases: readonly sp.SkeletonData[], team: Team, placed = false) {
         this.skeleton = node.getComponent(sp.Skeleton)!;
         this.mount = node.getChildByName('BoneMount')!;
         this.troops = this.mount?.getChildByName('Troops')!;
         if (!this.skeleton || !this.mount || !this.troops) throw new Error('HeroToken/Board requires Spine and BoneMount/Troops');
+        const data = bases[0];
+        if (!data) throw new Error('底座 Spine 资源尚未加载');
         this.clip = placed ? 'idle2' : 'born'; this.landed = placed;
         this.skeleton.setAnimationCacheMode(sp.Skeleton.AnimationCacheMode.REALTIME);
         this.skeleton.enableBatch = true;
@@ -35,6 +37,16 @@ export class TokenBaseView {
     get troopRoot(): Node { return this.troops; }
     get state(): string { return this.hidden ? 'hidden' : this.clip; }
     get appearing(): boolean { return this.clip === 'born' && !this.hidden; }
+    setBonusLevel(level: number): void {
+        const index = Number.isFinite(level) ? Math.max(0, Math.min(3, Math.floor(level))) : 0;
+        const data = this.bases[index] ?? this.bases[0];
+        if (!data || this.skeleton.skeletonData === data) return;
+        this.skeleton.skeletonData = data;
+        this.bornUsesMount = !!(data.skeletonJson as any)?.animations?.born?.bones?.bone?.scale;
+        if (!this.started || this.hidden) return;
+        this.prepare();
+        this.play();
+    }
     setAngle(degrees: number): void {
         this.angle = degrees; this.node.angle = degrees;
         // The base rotates with the bow; the existing upright troop presentation is retained.
@@ -55,14 +67,7 @@ export class TokenBaseView {
         if (!this.started) {
             // Tokens configure while inactive. Runtime bones exist after the child Skeleton enables.
             if (!this.node.activeInHierarchy) return;
-            for (const clip of TOKEN_BASE_CLIPS) {
-                const animation = this.skeleton.findAnimation(clip);
-                if (!animation) throw new Error(`底座动画缺失：${clip}`);
-                this.durations.set(clip, animation.duration);
-            }
-            if (!this.skeleton.findBone('bone') || !this.skeleton.findBone('bone15')) throw new Error('底座缺少 root/bone 或 bone15');
-            this.skeleton.setSkin(this.skin);
-            this.skeleton.sockets = [new sp.Skeleton.SpineSocket('root/bone', this.mount)];
+            this.prepare();
             this.started = true; this.play();
         }
         let remaining = Math.max(0, Math.min(dt, .1)) * this.speed;
@@ -82,6 +87,17 @@ export class TokenBaseView {
     private change(clip: BaseClip): void {
         this.clip = clip; this.elapsed = 0;
         if (this.started) this.play();
+    }
+    private prepare(): void {
+        this.durations.clear();
+        for (const clip of TOKEN_BASE_CLIPS) {
+            const animation = this.skeleton.findAnimation(clip);
+            if (!animation) throw new Error(`底座动画缺失：${clip}`);
+            this.durations.set(clip, animation.duration);
+        }
+        if (!this.skeleton.findBone('bone') || !this.skeleton.findBone('bone15')) throw new Error('底座缺少 root/bone 或 bone15');
+        this.skeleton.setSkin(this.skin);
+        this.skeleton.sockets = [new sp.Skeleton.SpineSocket('root/bone', this.mount)];
     }
     private play(): void {
         this.skeleton.clearTracks(); this.skeleton.setToSetupPose();

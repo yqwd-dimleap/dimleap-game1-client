@@ -49,7 +49,7 @@ export class TokenBody extends Component {
         this.id = id; this.team = team; this.hero = hero; this.launched = live; this.enteredArena = live && insideArena(this.node.position);
         this.assets = assets; this.shownCount = -1;
         const base = this.node.getChildByName('Board')!;
-        this.baseView = new TokenBaseView(base, assets.tokenBase, team, live);
+        this.baseView = new TokenBaseView(base, assets.tokenBaseVariants, team, live);
         base.setScale(BATTLE_VISUAL_SCALE.tokenBase, BATTLE_VISUAL_SCALE.tokenBase, 1);
         const glyph = this.node.getChildByName('Glyph')!.getComponent(Label)!;
         glyph.string = HEROES[hero].glyph; glyph.fontSize = 36; glyph.isBold = true;
@@ -166,10 +166,12 @@ export class TokenBody extends Component {
             : this.initialCount;
         // Leaving a zone removes troops immediately; passing through one never grants troops.
         if (policy === 'loss-only' && count >= this.shownCount) return 0;
-        const hasBonus = count > this.initialCount;
-        this.bonusZoneId = hasBonus
-            ? zoneAt(position, this.zones, RULES.tokenRadius, RULES.zoneContactDepth)?.id
+        const zone = this.launched
+            ? zoneAt(position, this.zones, RULES.tokenRadius, RULES.zoneContactDepth)
             : undefined;
+        const hasBonus = count > this.initialCount;
+        this.bonusZoneId = hasBonus ? zone?.id : undefined;
+        this.baseView.setBonusLevel(zone?.bonus ?? 0);
         if (count === this.shownCount) return 0;
         this.bonusLabel.color = hasBonus ? BONUS_COLOR : NORMAL_COLOR;
         const previous = this.shownCount;

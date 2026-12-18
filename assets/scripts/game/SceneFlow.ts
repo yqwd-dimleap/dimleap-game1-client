@@ -2,9 +2,11 @@ import { ResourceScope } from '../core/ResourceScope';
 import { BUNDLES } from '../core/Bundles';
 import { assetManager, director, Prefab, SceneAsset, sp } from 'cc';
 import { GameApp } from './GameApp';
-import { battleContentReferences, battleMapById } from './battle/BattleContent';
+import {
+    BUFFER_FLAG_SPINE_PATH, MATCH_SPINE_PATH, battleContentReferences, battleMapById,
+} from './battle/BattleContent';
+import type { BattleMapDefinition, CombatContentReference } from './battle/BattleContent';
 export type Route = 'home' | 'battle';
-import { HERO_IDS } from '../model/config/PrototypeConfig';
 import type { LoadingState } from '../core/LoadingState';
 import { DEBUG } from 'cc/env';
 import { StartupTrace } from '../core/StartupTrace';
@@ -110,6 +112,9 @@ export class SceneFlow {
                     scope.load(BUNDLES.battleRuntime, 'animations/tutorial/shou/UI_shou', sp.SkeletonData, undefined, 'critical'),
                     scope.load(BUNDLES.battleRuntime, 'animations/tutorial/finger/nu_lanaaa', sp.SkeletonData, undefined, 'critical'),
                     scope.load(BUNDLES.battleRuntime, 'prefabs/tutorial/map/map_1_1', Prefab, undefined, 'critical'),
+                    scope.load(BUNDLES.battleRuntime, BUFFER_FLAG_SPINE_PATH, sp.SkeletonData, undefined, 'critical'),
+                    scope.load(BUNDLES.battleRuntime, MATCH_SPINE_PATH, sp.SkeletonData, undefined, 'normal'),
+                    scope.load(BUNDLES.battleRuntime, 'prefabs/MatchView', Prefab, undefined, 'critical'),
                 ];
                 let loaded = 0;
                 await Promise.all(loads.map(load => load.then(() => {
@@ -142,7 +147,10 @@ export class SceneFlow {
         let launched = false;
         let highest = 0;
         const progress = (fraction: number, message: string): void => {
-            highest = Math.max(highest, Math.min(1, fraction)); report({ progress: highest, message });
+            const value = Math.max(0, Math.min(1, fraction));
+            if (value < highest) return;
+            highest = value;
+            report({ progress: highest, message });
         };
         try {
             progress(0, '读取本地分包配置');
@@ -157,41 +165,63 @@ export class SceneFlow {
             const preparedTutorial = route === 'battle' && app.isTutorialBattle ? this.preparedTutorial : undefined;
             if (preparedTutorial) this.preparedTutorial = undefined;
             incoming = preparedHome?.scope ?? preparedTutorial?.scope ?? app.res.createScope(`scene:${route}`);
-            const requiredBundles = route === 'battle'
-                ? app.isTutorialBattle ?
-                    [BUNDLES.ui, BUNDLES.battleRuntime] :
-                    [BUNDLES.ui, BUNDLES.battleRuntime, BUNDLES.heroes]
-                : [BUNDLES.ui];
+            let selectedMap: BattleMapDefinition | undefined;
+            let references: CombatContentReference[] = [];
+            const bundleNames = new Set<string>([BUNDLES.ui]);
+            if (route === 'battle') {
+                const battle = app.battleStart;
+                if (!battle) throw new Error('缺少服务端对局信息，请重新开始战斗');
+                selectedMap = battleMapById(app.isTutorialBattle ? 'map_1_1' : battle.map.mapId);
+                references = battleContentReferences(app.battleHeroIds);
+                bundleNames.add(BUNDLES.battleRuntime);
+                bundleNames.add(BUNDLES.heroes);
+                bundleNames.add(selectedMap.bundle);
+                for (const reference of references) bundleNames.add(reference.bundle);
+            }
+            const requiredBundles = Array.from(bundleNames);
             let bundlesReady = 0;
-            progress(0.03, '加载战斗依赖');
+            progress(0.02, route === 'battle' ? '加载战斗依赖' : '加载大厅依赖');
             await Promise.all(requiredBundles.map(bundle => app.res.bundle(bundle).then(() => {
                 bundlesReady++;
-                progress(0.03 + 0.15 * bundlesReady / requiredBundles.length, `加载战斗依赖 ${bundle}`);
+                progress(0.02 + 0.18 * bundlesReady / requiredBundles.length,
+                    route === 'battle' ? `加载战斗依赖 ${bundle}` : `加载大厅依赖 ${bundle}`);
             })));
-            progress(0.18, '加载场景资源');
+            let sceneBase = 0.20;
             if (route === 'battle') {
-                let loaded = 0;
-                if (!app.battleStart) throw new Error('缺少服务端对局信息，请重新开始战斗');
-                const selectedMap = battleMapById(app.isTutorialBattle ? 'map_1_1' : app.battleStart.map.mapId);
-                const references = battleContentReferences(HERO_IDS);
+                const map = selectedMap!;
+                progress(0.20, '加载首战资源');
+                const totalUnits = references.length + 1;
+                let referencesDone = 0;
+                let mapFraction = 0;
+                const reportAssets = (message: string): void => {
+                    progress(0.20 + 0.46 * (referencesDone + mapFraction) / totalUnits, message);
+                };
                 await Promise.all([
                     ...references.map(reference => incoming!.load(reference.bundle, reference.path, sp.SkeletonData, undefined, 'critical').then(() => {
-                        loaded++; progress(0.18 + 0.1 * loaded / references.length, '加载首战资源');
+                        referencesDone++;
+                        reportAssets(referencesDone < references.length ? '加载首战资源' : '首战英雄资源加载完成');
                     })),
-                    incoming.load(selectedMap.bundle, selectedMap.path, Prefab, (finished, total) => {
-                        progress(0.18 + 0.14 * (total ? finished / total : 0), `预加载地图 ${selectedMap.name}`);
-                    }, 'critical').then(() => progress(0.32, '地图预加载完成')),
+                    incoming.load(map.bundle, map.path, Prefab, (finished, total) => {
+                        mapFraction = total ? Math.min(1, finished / total) : 0;
+                        reportAssets(`预加载地图 ${map.name}`);
+                    }, 'critical').then(() => {
+                        mapFraction = 1;
+                        reportAssets(`地图 ${map.name} 预加载完成`);
+                    }),
                 ]);
+                let prefabsReady = 0;
+                for (const prefab of target.prefabs) {
+                    await incoming.load(target.bundle, prefab, Prefab, undefined, 'critical');
+                    prefabsReady++;
+                    progress(0.66 + 0.08 * prefabsReady / target.prefabs.length, '加载英雄与部队');
+                }
+                sceneBase = 0.74;
             }
-            for (let i = 0; i < target.prefabs.length; i++) {
-                await incoming.load(target.bundle, target.prefabs[i], Prefab, (finished, total) =>
-                    progress(0.32 + 0.2 * (i + (total ? finished / total : 0)) / target.prefabs.length, '加载英雄与部队'), 'critical');
-            }
-            progress(0.52, '加载战斗场景');
+            progress(sceneBase, route === 'battle' ? '加载战斗场景' : '加载大厅场景');
             const scene = preparedHome?.scene ?? await app.res.loadScene(target.bundle, target.scene,
-                (finished, total) => progress(0.52 + 0.47 * (total ? finished / total : 0), '加载场景依赖'));
+                (finished, total) => progress(sceneBase + (0.94 - sceneBase) * (total ? finished / total : 0), '加载场景依赖'));
             if (!preparedHome) incoming.retain(scene);
-            progress(1, '加载完成');
+            progress(0.95, '场景加载完成');
             this.active = { route, scope: incoming };
             // Clear the lock before the next scene starts, so its own navigation is immediately available.
             await new Promise<void>((resolve, reject) => {

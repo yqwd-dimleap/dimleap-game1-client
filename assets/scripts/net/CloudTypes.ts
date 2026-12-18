@@ -9,7 +9,9 @@ export interface CloudPlayerState {
     merit: number;
     seasonId: string;
     lineup: (string | null)[];
+    tutorialCompleted: boolean;
 }
+export interface CloudTutorialState { tutorialCompleted: boolean }
 export interface CloudBootstrap {
     player: CloudPlayerState;
     heroes: Record<string, CloudHeroProgress>;

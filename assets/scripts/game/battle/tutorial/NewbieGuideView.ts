@@ -16,7 +16,7 @@ const { ccclass } = _decorator;
 const STEP_COUNT = 9;
 const MASK_WIDTH = 900;
 const MASK_HEIGHT = 1650;
-const HAND_OFFSET_Y = -50;
+const HAND_OFFSET_Y = -70;
 const TYPE_INTERVAL = 0.04;
 const PUNCTUATION_PAUSE = 0.12;
 

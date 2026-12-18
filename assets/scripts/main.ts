@@ -3,7 +3,7 @@ import { SceneFlow } from './game/SceneFlow';
 import { LoadingPanel } from './ui/loading/LoadingPanel';
 import { GameApp } from './game/GameApp';
 import { StartupTrace } from './core/StartupTrace';
-import { HOME_READY_EVENT, LOBBY_VISIBLE_EVENT, StartupFlow } from './game/StartupFlow';
+import { BATTLE_READY_EVENT, HOME_READY_EVENT, LOBBY_VISIBLE_EVENT, StartupFlow } from './game/StartupFlow';
 import { ToastService } from './ui/common/ToastService';
 import { DEBUG } from 'cc/env';
 import { GM_VISIBLE } from './core/Gm';
@@ -16,12 +16,15 @@ export class BootController extends Component {
     private globalUI?: Node;
     private homeReady?: Promise<boolean>;
     private resolveHomeReady?: (ready: boolean) => void;
+    private battleReady?: Promise<boolean>;
+    private resolveBattleReady?: (ready: boolean) => void;
     private lastLoadingBucket = -1;
     start(): void {
         this.loading = this.getComponent(LoadingPanel)!;
         PhysicsSystem2D.instance.enable = false;
         game.frameRate = 30;
         (game as any).on(HOME_READY_EVENT, this.onHomeReady, this);
+        (game as any).on(BATTLE_READY_EVENT, this.onBattleReady, this);
         (globalThis as any).__runeStartup = { snapshot: () => StartupTrace.snapshot() };
         if (GM_VISIBLE) this.installTutorialTestSwitch();
         director.once(Director.EVENT_AFTER_DRAW, this.afterFirstDraw, this);
@@ -55,7 +58,7 @@ export class BootController extends Component {
             button.setAttribute('aria-pressed', String(forced));
             button.title = forced
                 ? '已开启：进入战斗将强制播放新手引导'
-                : '已关闭：按正常新手存档决定是否进入引导';
+                : '已关闭：按服务端新手状态决定是否进入引导';
         };
         button.addEventListener('click', () => {
             const tutorial = GameApp.instance.tutorial;
@@ -76,6 +79,7 @@ export class BootController extends Component {
         this.busy = true;
         this.lastLoadingBucket = -1;
         this.prepareHomeReadyGate();
+        this.prepareBattleReadyGate();
         StartupTrace.mark('loading-start');
         this.loading.begin('符石战场', () => { void this.load(); });
         try {
@@ -114,7 +118,12 @@ export class BootController extends Component {
                 }
             });
             StartupTrace.mark('startup-flow-complete');
-            if (!app.tutorial.needsTutorial()) {
+            if (app.tutorial.needsTutorial()) {
+                this.loading.setProgress({ progress: .99, message: '显示新手对局' });
+                const ready = await this.waitForBattleReady(20);
+                if (!ready) throw new Error('战斗首屏未能完成初始化');
+                await new Promise<void>(resolve => director.once(Director.EVENT_AFTER_DRAW, resolve));
+            } else {
                 this.loading.setProgress({ progress: .98, message: '显示大厅界面' });
                 const ready = await this.waitForHomeReady(20);
                 if (!ready) throw new Error('大厅首页未能完成初始化');
@@ -150,20 +159,35 @@ export class BootController extends Component {
         this.resolveHomeReady?.(false);
         this.homeReady = new Promise(resolve => { this.resolveHomeReady = resolve; });
     }
+    private prepareBattleReadyGate(): void {
+        this.resolveBattleReady?.(false);
+        this.battleReady = new Promise(resolve => { this.resolveBattleReady = resolve; });
+    }
     private onHomeReady(ready: boolean): void {
         const resolve = this.resolveHomeReady;
         this.resolveHomeReady = undefined;
         resolve?.(ready);
     }
+    private onBattleReady(ready: boolean): void {
+        const resolve = this.resolveBattleReady;
+        this.resolveBattleReady = undefined;
+        resolve?.(ready);
+    }
     private waitForHomeReady(seconds: number): Promise<boolean> {
-        const ready = this.homeReady;
+        return this.waitForGate(this.homeReady, seconds, `大厅首页加载超时（${seconds}s）`);
+    }
+    private waitForBattleReady(seconds: number): Promise<boolean> {
+        return this.waitForGate(this.battleReady, seconds, `战斗首屏加载超时（${seconds}s）`);
+    }
+    private waitForGate(gate: Promise<boolean> | undefined, seconds: number, timeoutMessage: string): Promise<boolean> {
+        const ready = gate;
         if (!ready) return Promise.resolve(false);
         return new Promise<boolean>((resolve, reject) => {
             let settled = false;
             const timer = setTimeout(() => {
                 if (settled) return;
                 settled = true;
-                reject(new Error(`大厅首页加载超时（${seconds}s）`));
+                reject(new Error(timeoutMessage));
             }, seconds * 1000);
             ready.then(value => {
                 if (settled) return;
@@ -185,7 +209,10 @@ export class BootController extends Component {
     onDestroy(): void {
         director.off(Director.EVENT_AFTER_DRAW, this.afterFirstDraw, this);
         (game as any).off(HOME_READY_EVENT, this.onHomeReady, this);
+        (game as any).off(BATTLE_READY_EVENT, this.onBattleReady, this);
         this.resolveHomeReady?.(false);
         this.resolveHomeReady = undefined;
+        this.resolveBattleReady?.(false);
+        this.resolveBattleReady = undefined;
     }
 }

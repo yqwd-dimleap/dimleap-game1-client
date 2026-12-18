@@ -15,7 +15,7 @@ import { Api } from '../net/Api';
 import { CloudClient } from '../net/CloudClient';
 import type {
     CloudBattleResult, CloudBattleStart, CloudBootstrap, CloudHeroMutation, CloudLeaderboard, CloudMeritClaim,
-    CloudSidebarClaim, CloudSidebarState, CloudWheelDraw, CloudWheelDrawMode, CloudWheelState,
+    CloudSidebarClaim, CloudSidebarState, CloudTutorialState, CloudWheelDraw, CloudWheelDrawMode, CloudWheelState,
 } from '../net/CloudTypes';
 import { createPlatform } from '../sdk/PlatformFactory';
 import { isRewardedAdPlatform, isSidebarPlatform } from '../sdk/Platform';
@@ -53,6 +53,7 @@ const LEGACY_KEYS = [
     'runestone.guest.v1.web',
     'runestone.guest.v1.wx',
     'runestone.guest.v1.tt',
+    'runestone.tutorial.v1',
 ];
 const WHEEL_REWARD_REVEAL_MS = 5_000;
 
@@ -325,6 +326,18 @@ export class GameApp {
 
     get isTutorialBattle(): boolean { return this.tutorialBattle; }
 
+    /** Only the participating lineups' assets are required for the opening battle. */
+    get battleHeroIds(): readonly HeroId[] {
+        if (this.tutorialBattle) return STARTER_LINEUP;
+        const lineup = this.heroes.snapshot().lineup.filter((id): id is HeroId => !!id);
+        const difficultyId = this.battleStart?.difficulty?.difficultyId;
+        const ai = difficultyId === undefined ? undefined : GameTables.current.ai[difficultyId];
+        const enemyPool = ai ? GameTables.current.heroPool(ai) : [];
+        const ids = new Set<HeroId>([...lineup, ...enemyPool]);
+        if (!ids.size) STARTER_LINEUP.forEach(id => ids.add(id));
+        return Array.from(ids);
+    }
+
     async startTutorialBattle(): Promise<CloudBattleStart> {
         this.tutorialBattle = true;
         const battle = await this.startBattle();
@@ -332,8 +345,22 @@ export class GameApp {
         return this.battleStart;
     }
 
-    completeTutorial(): boolean {
-        return this.tutorial.complete();
+    async completeTutorial(): Promise<boolean> {
+        let lastError: unknown;
+        for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+                const state = await this.cloud.request<CloudTutorialState>('/player/tutorial/complete', { method: 'POST' });
+                if (state?.tutorialCompleted !== true) throw new Error('服务端未确认新手引导完成状态');
+                this.tutorial.applyServer(true);
+                this.syncDebugState();
+                return true;
+            } catch (error) {
+                lastError = error;
+                if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1)));
+            }
+        }
+        console.error('[Tutorial] failed to persist completion on server', lastError);
+        return false;
     }
 
     abandonBattle(): void {
@@ -447,6 +474,7 @@ export class GameApp {
             avatar: player.avatarId,
             netStars: player.netStars,
         });
+        this.tutorial.applyServer(player.tutorialCompleted);
         this.configStateVersion = state.configVersion;
         this.currentSeasonId = season.seasonId;
         this.claimedMilestoneIds = [...season.claimedMilestoneIds];

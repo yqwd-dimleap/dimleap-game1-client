@@ -2,11 +2,13 @@ import { _decorator, Button, Label, Node, ProgressBar } from 'cc';
 import { UIBase } from '../UIBase';
 import type { LoadingState } from '../../core/LoadingState';
 
-const SMOOTHING_RATE = 7.5;
-const MIN_CATCH_UP_RATE = 0.04;
-const IDLE_CREEP_RATE = 0.008;
-const IDLE_LOOKAHEAD = 0.06;
-const MAX_FAKE_PROGRESS = 0.96;
+const SMOOTHING_RATE = 12;
+const FINISH_SMOOTHING_RATE = 30;
+const MIN_CATCH_UP_RATE = 0.1;
+const FINISH_CATCH_UP_RATE = 0.5;
+const IDLE_CREEP_RATE = 0.022;
+const IDLE_LOOKAHEAD = 0.04;
+const MAX_FAKE_PROGRESS = 0.97;
 const FINISH_EPSILON = 0.0005;
 
 @_decorator.ccclass('LoadingPanel')
@@ -72,12 +74,14 @@ export class LoadingPanel extends UIBase {
         if (!this.initialized || !this.node.activeInHierarchy || this.failed) return;
         const dt = Math.min(0.1, Math.max(0, deltaTime));
         const remaining = this.targetProgress - this.visualProgress;
+        const finishing = this.targetProgress >= 1;
         let next = this.visualProgress;
         if (remaining > FINISH_EPSILON) {
-            const blend = 1 - Math.exp(-SMOOTHING_RATE * dt);
+            const blend = 1 - Math.exp(-(finishing ? FINISH_SMOOTHING_RATE : SMOOTHING_RATE) * dt);
             next += remaining * blend;
-            next = Math.max(next, this.visualProgress + Math.min(remaining, dt * MIN_CATCH_UP_RATE));
-        } else if (this.targetProgress < 1) {
+            next = Math.max(next, this.visualProgress + Math.min(remaining,
+                dt * (finishing ? FINISH_CATCH_UP_RATE : MIN_CATCH_UP_RATE)));
+        } else if (!finishing) {
             const idleCeiling = Math.min(MAX_FAKE_PROGRESS, this.targetProgress + IDLE_LOOKAHEAD);
             next = Math.min(idleCeiling, next + dt * IDLE_CREEP_RATE);
         }

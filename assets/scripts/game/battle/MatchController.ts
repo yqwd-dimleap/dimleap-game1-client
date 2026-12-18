@@ -41,6 +41,7 @@ import { BattleCamera } from './camera/BattleCamera';
 import { SlingshotView } from './presentation/SlingshotView';
 import { GameApp, type FinishMatchResult } from '../GameApp';
 import { SceneFlow } from '../SceneFlow';
+import { BATTLE_READY_EVENT } from '../StartupFlow';
 import { canUseRewardedAd } from '../../sdk/Platform';
 import { GravityManager } from '../../sdk/GravityManager';
 import { loadPlayerAvatars } from '../../ui/common/PlayerUIAssets';
@@ -66,6 +67,7 @@ import { ToastService } from '../../ui/common/ToastService';
 const { ccclass } = _decorator;
 interface Effect extends AttackEvent { life: number }
 const MATCH_FADE_SECONDS = .18;
+const PLAYER_ACTION_POINT_ROUND_STEP = 2;
 type TutorialStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 @ccclass('MatchController')
@@ -84,7 +86,7 @@ export class MatchController extends Component {
         turnClockEnabled: () => !GameApp.instance.isTutorialBattle,
         clockPaused: () => this.session.cardSelectionAdPending,
         launch: (token, shot) => {
-            this.beginTutorialExplanation();
+            this.scheduleTutorialExplanation();
             AudioService.play('slingRelease', .7, 90);
             this.sling().release(); this.camera?.frame('flight'); token.node.setParent(this.tokenRoot, true); token.launch(shot.vx, shot.vy);
         },
@@ -173,6 +175,8 @@ export class MatchController extends Component {
     private tutorialGuide?: NewbieGuideView;
     private tutorialStep: TutorialStep | 'none' | 'done' = 'none';
     private tutorialShown = 0;
+    private tutorialSlingHidden = false;
+    private tutorialExplanationTimer?: () => void;
     private readonly beginNextRound = (): void => {
         if (!this.loaded || this.leaving || this.seriesFinalized || this.session.phase !== 'result') return;
         this.reset('battle', true);
@@ -226,6 +230,7 @@ export class MatchController extends Component {
             if (tutorialBattle) {
                 this.tutorialStep = 1;
                 this.tutorialShown = 0;
+                this.tutorialSlingHidden = false;
             }
             await app.prepareSession();
             const cloudBattle = app.battleStart;
@@ -250,11 +255,14 @@ export class MatchController extends Component {
             const match = app.battleMatch ?? (app.battleMatch = createBattleMatch(Math.random, Date.now(), app.profile));
             if (tutorialBattle) match.red = { nickname: '新手训练师', avatar: 2 };
             const mapDefinition = battleMapById(tutorialBattle ? 'map_1_1' : cloudBattle.map.mapId);
+            const bufferFlagLoad = tutorialBattle
+                ? resources.load(BUNDLES.battleRuntime, BUFFER_FLAG_SPINE_PATH, sp.SkeletonData, undefined, 'critical')
+                : Promise.resolve(undefined);
             const [mapPrefab, highlightEffect, aimOutlineEffect, bufferFlagSpine] = await Promise.all([
                 resources.load(mapDefinition.bundle, mapDefinition.path, Prefab, undefined, 'critical'),
                 resources.load(BUNDLES.battleRuntime, 'materials/buffer-highlight', EffectAsset, undefined, 'normal'),
                 resources.load(BUNDLES.battleRuntime, 'materials/map-aim-outline', EffectAsset, undefined, 'normal'),
-                resources.load(BUNDLES.map, BUFFER_FLAG_SPINE_PATH, sp.SkeletonData, undefined, 'critical'),
+                bufferFlagLoad,
             ]);
             if (!isValid(this, true) || this.leaving) return;
             const mapRoot = this.world.installMap(mapPrefab as Prefab);
@@ -290,6 +298,7 @@ export class MatchController extends Component {
             if (!this.matching) throw new Error('MatchView requires MatchView component');
             this.matching.initialize(match, this.avatars as SpriteFrame[], () => { void this.returnHome(); });
             void MatchOverlayHandoff.dismissAfterSceneRender();
+            game.emit(BATTLE_READY_EVENT, true);
             // Defer battle input until both real assets and the transition animation are ready.
             void matchAnimation.then(data => { if (isValid(this.matching, true)) this.matching!.animate(data); }).catch(() => { });
             let handPrefab: Prefab, cardPrefab: Prefab, heroBasePrefab: Prefab, vsPrefab: Prefab, arrowPrefab: Prefab;
@@ -342,7 +351,7 @@ export class MatchController extends Component {
             const lineup = tutorialBattle ? STARTER_LINEUP :
                 app.heroes.snapshot().lineup.filter((id): id is HeroId => !!id);
             const icons: Partial<Record<HeroId, SpriteFrame>> = {};
-            await Promise.all([this.troopAssets.load(resources, HERO_IDS), ...lineup.map(async id => {
+            await Promise.all([this.troopAssets.load(resources, app.battleHeroIds), ...lineup.map(async id => {
                 const path = HERO_ICON_PATHS[id];
                 if (!path) return;
                 try {
@@ -457,6 +466,7 @@ export class MatchController extends Component {
                 console.info('[Battle] ready: Box2D, 750×1334', JSON.stringify(this.getMetrics()));
             }
         } catch (error) {
+            game.emit(BATTLE_READY_EVENT, false);
             if (!isValid(this, true) || this.leaving) return;
             MatchOverlayHandoff.release();
             this.troopAssets.destroy();
@@ -510,21 +520,60 @@ export class MatchController extends Component {
         if (this.tutorialStep === step) return;
         this.tutorialStep = step;
         this.tutorialShown = 0;
+        this.tutorialSlingHidden = false;
+        this.cancelTutorialExplanation();
     }
 
-    private beginTutorialExplanation(): void {
-        if (!GameApp.instance.isTutorialBattle || this.tutorialStep !== 8 || !this.tutorialGuide) return;
+    private hideTutorialSlingGuide(): void {
+        if (!GameApp.instance.isTutorialBattle || this.tutorialStep !== 8 || this.tutorialSlingHidden) return;
+        this.tutorialSlingHidden = true;
+        this.tutorialGuide?.hideGuide();
+    }
+
+    private restoreTutorialSlingGuide(): void {
+        if (!this.tutorialSlingHidden || this.tutorialStep !== 8 ||
+            this.session.turn !== 0 || this.session.phase !== 'ready') return;
+        this.tutorialSlingHidden = false;
+        this.tutorialShown = 0;
+        this.refreshTutorialGuide();
+    }
+
+    private scheduleTutorialExplanation(): void {
+        if (!GameApp.instance.isTutorialBattle || this.tutorialStep !== 8 ||
+            this.session.turn !== 0 || this.tutorialExplanationTimer) return;
+        this.hideTutorialSlingGuide();
+        const timer = (): void => {
+            if (this.tutorialExplanationTimer !== timer) return;
+            this.tutorialExplanationTimer = undefined;
+            this.showTutorialGainExplanation();
+        };
+        this.tutorialExplanationTimer = timer;
+        this.scheduleOnce(timer, 0.5);
+    }
+
+    private cancelTutorialExplanation(): void {
+        if (!this.tutorialExplanationTimer) return;
+        this.unschedule(this.tutorialExplanationTimer);
+        this.tutorialExplanationTimer = undefined;
+    }
+
+    private showTutorialGainExplanation(): void {
+        if (!GameApp.instance.isTutorialBattle || this.tutorialStep !== 8 ||
+            this.leaving || !this.tutorialGuide) return;
         this.setTutorialStep(9);
         const sling = this.sling().node;
         this.tutorialGuide.showExplanation(8, 2, () => {
             if (this.tutorialStep !== 9) return;
             this.tutorialStep = 'done';
             this.tutorialShown = 0;
+            this.tutorialSlingHidden = false;
         }, sling.getChildByName('shotSpine') ?? sling);
     }
 
     private finishTutorialGuide(): void {
         if (this.tutorialStep === 'done' || this.tutorialStep === 'none') return;
+        this.cancelTutorialExplanation();
+        this.tutorialSlingHidden = false;
         this.tutorialStep = 'done';
         this.tutorialShown = 0;
         this.tutorialGuide?.hideGuide();
@@ -570,7 +619,10 @@ export class MatchController extends Component {
         for (const id of HERO_IDS) this.levels[id] = tutorialBattle ? 1 : profile.heroes[id].level;
         const lineup = tutorialBattle ? STARTER_LINEUP : profile.lineup;
         const redLineup = tutorialBattle ? STARTER_LINEUP : GameTables.current.heroPool(this.enemyAI);
-        const blueActionPoints = this.enemyAI.action_point;
+        const actionPointMaximum = Math.max(...Object.values(GameTables.current.ai).map(row => row.action_point));
+        const playerActionPoints = this.enemyAI.action_point +
+            Math.max(0, this.series.currentRound - 1) * PLAYER_ACTION_POINT_ROUND_STEP;
+        const blueActionPoints = Math.min(actionPointMaximum, playerActionPoints);
         const redActionPoints = this.enemyAI.ai_action_point;
         this.session.budget = new DeploymentBudget(lineup, redLineup, [blueActionPoints, redActionPoints]);
         this.session.hand = []; this.session.enemyHand = [];
@@ -800,7 +852,7 @@ export class MatchController extends Component {
         if (!this.session.pending || (this.session.phase !== 'ready' && this.session.phase !== 'ai')) return;
         if (GameApp.instance.isTutorialBattle && this.tutorialStep === 8 &&
             this.session.turn === 0 && this.session.phase === 'ready') {
-            this.beginTutorialExplanation();
+            this.hideTutorialSlingGuide();
         }
         const previous = this.lastDrawSoundPoint;
         const movement = previous ? Math.hypot(dx - previous.x, dy - previous.y) : Math.hypot(dx, dy);
@@ -832,6 +884,7 @@ export class MatchController extends Component {
         }
         if (resetPouch) this.sling().reset();
         this.aimGuide?.clear(); this.power = 0; this.drawPower();
+        if (resetPouch) this.restoreTutorialSlingGuide();
     }
     private drawPower(): void {
         // The authored HUD has no separate power bar; aim length already conveys pull strength.
@@ -1071,7 +1124,7 @@ export class MatchController extends Component {
         AudioService.play(winner === 0 ? 'playerWon' : 'playerLost', .62, 0);
         if (reward.ok && winner === 0) AudioService.play('coinMultiple', .4, 0);
         if (app.isTutorialBattle) {
-            app.completeTutorial();
+            void app.completeTutorial();
             this.finishTutorialGuide();
         }
         const formatDetail = (value: FinishMatchResult): string =>
@@ -1237,6 +1290,7 @@ export class MatchController extends Component {
                 guide.hideGuide();
                 return;
             }
+            if (this.tutorialSlingHidden) return;
             if (this.tutorialShown === 8) return;
             this.tutorialShown = 8;
             const sling = this.sling().node;
@@ -1256,7 +1310,7 @@ export class MatchController extends Component {
         if (this.session.playerTimeouts < MAX_PLAYER_TIMEOUTS) return false;
         const app = GameApp.instance;
         if (app.isTutorialBattle) {
-            app.completeTutorial();
+            void app.completeTutorial();
             this.finishTutorialGuide();
         }
         this.seriesFinalized = true;
@@ -1345,6 +1399,7 @@ export class MatchController extends Component {
     onDestroy(): void {
         MatchOverlayHandoff.release();
         this.unschedule(this.beginNextRound);
+        this.cancelTutorialExplanation();
         PhysicsSystem2D.instance.enable = false;
         if (this.previousMaxSubSteps !== undefined) PhysicsSystem2D.instance.maxSubSteps = this.previousMaxSubSteps;
         this.throwInput?.destroy();
