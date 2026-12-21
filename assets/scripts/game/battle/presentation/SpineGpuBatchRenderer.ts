@@ -16,8 +16,9 @@ type WebSkeleton = {
 type Binding = { base?: Assembler; adapter?: Assembler; descriptor?: PropertyDescriptor;
     ready: boolean; model?: CachedSpineModel; ranges?: CachedSpineRange[] };
 type Pose = { ranges: CachedSpineRange[] | null; colors: Map<string, Uint32Array[]> };
-type Page = { buffer: MeshBuffer; bits: Uint32Array; textures: Texture2D[]; bound: Texture2D[];
-    materials: Map<string, Material>; world: Texture2D; matrices: Float32Array; instances: number };
+type PageMaterial = { material: Material; bound: (Texture2D | undefined)[] };
+type Page = { buffer: MeshBuffer; bits: Uint32Array; textures: Texture2D[];
+    materials: Map<string, PageMaterial>; world: Texture2D; matrices: Float32Array; instances: number };
 type Middleware = { commitMiddleware(comp: sp.Skeleton, buffer: MeshBuffer, offset: number, count: number,
     texture: Texture2D, material: Material, enabled: boolean): void };
 const ATTRIBUTES = [
@@ -181,7 +182,7 @@ export class SpineGpuBatchRenderer {
             const world = new Texture2D();
             world.setFilters(Texture2D.Filter.NEAREST, Texture2D.Filter.NEAREST);
             world.reset({ width: SPINE_WORLD_SIZE, height: SPINE_WORLD_SIZE, format: Texture2D.PixelFormat.RGBA32F, mipmapLevel: 0 });
-            page = { buffer, bits: new Uint32Array(buffer.vData.buffer), textures: [], bound: [], materials: new Map(), world,
+            page = { buffer, bits: new Uint32Array(buffer.vData.buffer), textures: [], materials: new Map(), world,
                 matrices: new Float32Array(SPINE_WORLD_SIZE * SPINE_WORLD_SIZE * 4), instances: 0 };
             this.pages.push(page);
         }
@@ -196,30 +197,40 @@ export class SpineGpuBatchRenderer {
     }
     private material(page: Page, blend: number, pma: boolean): Material {
         const key = `${blend}/${pma}`;
-        let material = page.materials.get(key);
-        if (!material) {
+        let entry = page.materials.get(key);
+        if (!entry) {
             if (!this.parent) {
                 this.parent = new Material(); this.parent.initialize({ effectAsset: this.effect, defines: { USE_SPINE_WORLD: true } });
             }
-            material = new renderer.MaterialInstance({ parent: this.parent });
+            const material = new renderer.MaterialInstance({ parent: this.parent });
             const f = gfx.BlendFactor;
             const src = blend === 2 ? f.DST_COLOR : pma ? f.ONE : f.SRC_ALPHA;
             const dst = blend === 1 ? f.ONE : blend === 3 ? f.ONE_MINUS_SRC_COLOR : f.ONE_MINUS_SRC_ALPHA;
             material.overridePipelineStates({ blendState: { targets: [{ blend: true, blendSrc: src, blendDst: dst,
                 blendSrcAlpha: src, blendDstAlpha: dst }] } });
             material.setProperty('worldData', page.world);
-            for (let i = 0; i < SPINE_BATCH_TEXTURES; i++) material.setProperty(`texture${i}`, page.textures[i] ?? page.textures[0]);
-            page.materials.set(key, material);
+            entry = { material, bound: [] };
+            page.materials.set(key, entry);
         }
-        return material;
+        // Bind before commitMiddleware(): fillPasses() caches the GPU descriptor during batching.
+        this.bind(page, entry);
+        return entry.material;
+    }
+    private bind(page: Page, entry: PageMaterial): boolean {
+        let changed = false;
+        for (let i = 0; i < SPINE_BATCH_TEXTURES; i++) {
+            const texture = page.textures[i] ?? page.textures[0];
+            if (entry.bound[i] === texture) continue;
+            entry.material.setProperty(`texture${i}`, texture);
+            entry.bound[i] = texture;
+            changed = true;
+        }
+        return changed;
     }
     private upload(): void {
         for (const page of this.pages) if (page.buffer.indexOffset) {
-            for (let i = 0; i < SPINE_BATCH_TEXTURES; i++) {
-                const texture = page.textures[i] ?? page.textures[0];
-                if (page.bound[i] === texture) continue;
-                for (const material of page.materials.values()) material.setProperty(`texture${i}`, texture);
-                page.bound[i] = texture;
+            for (const entry of page.materials.values()) {
+                if (this.bind(page, entry)) entry.material.passes[0]?.update();
             }
             this.region!.texExtent.height = Math.ceil(page.instances * SPINE_WORLD_TEXELS / SPINE_WORLD_SIZE);
             director.root!.device.copyBuffersToTexture([page.matrices], page.world.getGFXTexture()!, [this.region!]);
@@ -228,7 +239,7 @@ export class SpineGpuBatchRenderer {
         for (let i = this.pages.length - 1; i > this.cursor; i--) this.destroyPage(this.pages.pop()!);
     }
     private destroyPage(page: Page): void {
-        for (const material of page.materials.values()) material.destroy();
+        for (const { material } of page.materials.values()) material.destroy();
         page.materials.clear(); page.world.destroy(); page.buffer.destroy();
     }
     destroy(): void {

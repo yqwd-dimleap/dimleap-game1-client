@@ -15,7 +15,8 @@ type WebSkeleton = sp.Skeleton & {
     _render: Render;
     _drawList: { length: number; data: Draw[] };
 };
-type Page = { buffer: MeshBuffer; textures: Texture2D[]; materials: Map<string, Material>; bound: Texture2D[] };
+type PageMaterial = { material: Material; bound: (Texture2D | undefined)[] };
+type Page = { buffer: MeshBuffer; textures: Texture2D[]; materials: Map<string, PageMaterial> };
 type Range = { drawIndex: number; min: number; count: number };
 
 const ATTRIBUTES = [
@@ -71,16 +72,24 @@ export class SpineBatchRenderer {
     }
     private upload(): void {
         for (const page of this.pages) if (page.buffer.indexOffset) {
-            for (let i = 0; i < SPINE_BATCH_TEXTURES; i++) {
-                const texture = page.textures[i] ?? page.textures[0];
-                if (page.bound[i] === texture) continue;
-                for (const material of page.materials.values()) material.setProperty(`texture${i}`, texture);
-                page.bound[i] = texture;
+            for (const entry of page.materials.values()) {
+                if (this.bind(page, entry)) entry.material.passes[0]?.update();
             }
             page.buffer.uploadBuffers();
         }
         // Retain only pages used this frame. Scene reset must release a previous stress army.
         for (let i = this.pages.length - 1; i > this.cursor; i--) this.destroyPage(this.pages.pop()!);
+    }
+    private bind(page: Page, entry: PageMaterial): boolean {
+        let changed = false;
+        for (let i = 0; i < SPINE_BATCH_TEXTURES; i++) {
+            const texture = page.textures[i] ?? page.textures[0];
+            if (entry.bound[i] === texture) continue;
+            entry.material.setProperty(`texture${i}`, texture);
+            entry.bound[i] = texture;
+            changed = true;
+        }
+        return changed;
     }
     private page(vertices: number, indices: number, texture: Texture2D): Page {
         let page = this.pages[this.cursor];
@@ -90,7 +99,7 @@ export class SpineBatchRenderer {
         if (!page) {
             const buffer = new MeshBuffer();
             buffer.initialize(director.root!.device, ATTRIBUTES, SPINE_BATCH_VERTICES * SPINE_BATCH_STRIDE, SPINE_BATCH_INDICES);
-            page = { buffer, textures: [], materials: new Map(), bound: [] }; this.pages.push(page);
+            page = { buffer, textures: [], materials: new Map() }; this.pages.push(page);
         }
         if (!page.textures.includes(texture)) page.textures.push(texture);
         return page;
@@ -99,16 +108,17 @@ export class SpineBatchRenderer {
         const blendState = source.passes[0].blendState;
         let key = this.blendKeys.get(source);
         if (key === undefined) { key = JSON.stringify(blendState); this.blendKeys.set(source, key); }
-        let material = page.materials.get(key);
-        if (!material) {
+        let entry = page.materials.get(key);
+        if (!entry) {
             if (!this.parent) { this.parent = new Material(); this.parent.initialize({ effectAsset: this.effect }); }
-            material = new renderer.MaterialInstance({ parent: this.parent });
+            const material = new renderer.MaterialInstance({ parent: this.parent });
             material.overridePipelineStates({ blendState });
-            // Keep unused samplers valid, including on WebGL 1.
-            for (let i = 0; i < SPINE_BATCH_TEXTURES; i++) material.setProperty(`texture${i}`, page.textures[i] ?? page.textures[0]);
-            page.materials.set(key, material);
+            entry = { material, bound: [] };
+            page.materials.set(key, entry);
         }
-        return material;
+        // Bind before commitMiddleware(): fillPasses() caches the GPU descriptor during batching.
+        this.bind(page, entry);
+        return entry.material;
     }
     private draw(skeleton: WebSkeleton, batcher: Middleware): boolean {
         if (this.disposed || !skeleton.enableBatch) return false;
@@ -149,8 +159,8 @@ export class SpineBatchRenderer {
         return true;
     }
     private destroyPage(page: Page): void {
-        for (const material of page.materials.values()) material.destroy();
-        page.materials.clear(); page.textures.length = page.bound.length = 0; page.buffer.destroy();
+        for (const { material } of page.materials.values()) material.destroy();
+        page.materials.clear(); page.textures.length = 0; page.buffer.destroy();
     }
     destroy(): void {
         this.disposed = true;

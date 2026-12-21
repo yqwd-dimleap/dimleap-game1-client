@@ -195,7 +195,7 @@ export class TroopSpineView extends Component {
         opacity.opacity = dim ? MINE_BLINK_MIN_OPACITY : 255;
     }
     playHit(minimumOpacity = BATTLE_FEEDBACK.hitOpacity, restart = false): void {
-        if (this.dying || this.blinking || (!restart && this.hitFade > 0)) return;
+        if (this.hero === 'jiantalou' || this.dying || this.blinking || (!restart && this.hitFade > 0)) return;
         const opacity = this.getComponent(UIOpacity) ?? this.addComponent(UIOpacity);
         if (!opacity) return;
         this.opacity = opacity;

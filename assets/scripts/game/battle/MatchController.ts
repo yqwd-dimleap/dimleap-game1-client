@@ -256,9 +256,8 @@ export class MatchController extends Component {
             const match = app.battleMatch ?? (app.battleMatch = createBattleMatch(Math.random, Date.now(), app.profile));
             if (tutorialBattle) match.red = { nickname: '新手训练师', avatar: 2 };
             const mapDefinition = battleMapById(tutorialBattle ? 'map_1_1' : cloudBattle.map.mapId);
-            const bufferFlagLoad = tutorialBattle
-                ? resources.load(BUNDLES.battleRuntime, BUFFER_FLAG_SPINE_PATH, sp.SkeletonData, undefined, 'critical')
-                : Promise.resolve(undefined);
+            const bufferFlagLoad = resources.load(
+                mapDefinition.bundle, BUFFER_FLAG_SPINE_PATH, sp.SkeletonData, undefined, 'critical');
             const [mapPrefab, highlightEffect, aimOutlineEffect, bufferFlagSpine] = await Promise.all([
                 resources.load(mapDefinition.bundle, mapDefinition.path, Prefab, undefined, 'critical'),
                 resources.load(BUNDLES.battleRuntime, 'materials/buffer-highlight', EffectAsset, undefined, 'normal'),
