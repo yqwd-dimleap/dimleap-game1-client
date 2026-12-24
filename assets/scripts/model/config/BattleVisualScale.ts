@@ -7,6 +7,6 @@ export const BATTLE_VISUAL_SCALE = Object.seal({
     tokenBase: 1,
     /** Heroes riding on a token before combat begins. */
     tokenTroop: 0.5,
-    /** Heroes spawned for both sides when combat begins. */
+    /** Fallback when hero_config is unavailable; combat units use each hero's hero_scale. */
     combatTroop: 0.6,
 });

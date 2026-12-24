@@ -1,6 +1,7 @@
 import {
     _decorator,
     Button,
+    Color,
     Component,
     instantiate,
     Label,
@@ -13,6 +14,10 @@ import { ViewNodes } from '../../../ui/binding/ViewNodes';
 import { HEROES, HeroId } from '../../../model/config/PrototypeConfig';
 import { ToastService } from '../../../ui/common/ToastService';
 import { BattleCardFrames, BattleCardView } from './BattleCardView';
+
+const COUNTDOWN_NORMAL_COLOR = new Color(255, 255, 255, 255);
+const COUNTDOWN_URGENT_COLOR = new Color(255, 0, 0, 255);
+const COUNTDOWN_URGENT_SECONDS = 9;
 
 export type DraftRewardKind = 'points' | 'reroll' | 'unlock';
 
@@ -35,6 +40,7 @@ export class BattleHandPanel extends Component {
     private draftCandidates: HeroId[] = [];
     private selectedSlots: Node[] = [];
     private lockButtons: Node[] = [];
+    private lockSlots: number[] = [];
     private bindings: (() => void)[] = [];
     private busy = false;
     private remaining = 0;
@@ -43,6 +49,7 @@ export class BattleHandPanel extends Component {
     private buttonFreeRefresh?: Node;
     private buttonStart?: Node;
     private addPointsLabel?: Label;
+    private countdownLabel?: Label;
 
     initialize(actions: BattleHandActions, cardPrefab: Prefab, icons: Partial<Record<HeroId, SpriteFrame>>,
         frames: BattleCardFrames): void {
@@ -51,6 +58,7 @@ export class BattleHandPanel extends Component {
         this.actions = actions;
         this.icons = icons;
         this.frames = frames;
+        this.countdownLabel = this.ui.at('select_card/left_time', Label);
         for (let index = 0; index < 3; index++) {
             const node = this.ui.path(`select_card/BattleCard_${index + 1}`);
             const view = node.getComponent(BattleCardView);
@@ -94,7 +102,10 @@ export class BattleHandPanel extends Component {
             if (!this.busy) this.actions?.freeReroll();
         });
         this.lockButtons.forEach((node, index) => {
-            this.bindClick(node, () => this.runReward('unlock', index + 2));
+            this.bindClick(node, () => {
+                const slot = this.lockSlots[index];
+                if (slot !== undefined) void this.runReward('unlock', slot);
+            });
         });
         this.bindClick(this.buttonStart, () => {
             if (!this.busy) this.actions?.startBattle();
@@ -103,6 +114,7 @@ export class BattleHandPanel extends Component {
 
     refreshDraft(
         candidates: readonly HeroId[],
+        pickedCandidates: readonly HeroId[],
         selectedCards: readonly (HeroId | null)[],
         unlockedCards: readonly boolean[],
         levels: Partial<Record<HeroId, number>>,
@@ -111,7 +123,7 @@ export class BattleHandPanel extends Component {
         remaining: number,
         adPending: boolean,
         pointsClaimed: boolean,
-        freeRerollUsed: boolean,
+        freeRerollsRemaining: number,
         pointBonus: number,
     ): void {
         this.node.active = true;
@@ -121,16 +133,18 @@ export class BattleHandPanel extends Component {
         this.busy = adPending;
         this.remaining = remaining;
         this.draftCandidates = [...candidates];
-        const selectedHeroes = new Set(selectedCards.filter((hero): hero is HeroId => !!hero));
+        const picked = new Set(pickedCandidates);
         this.candidates.forEach((view, index) => {
             const hero = candidates[index];
             view.node.active = !!hero;
             if (hero) {
-                const selected = selectedHeroes.has(hero);
+                const selected = picked.has(hero);
                 view.render(hero, levels[hero] ?? 1, this.icons[hero] ?? null,
                     !this.busy && !selected, this.frames, selected);
             }
         });
+        this.lockSlots = [];
+        this.lockButtons.forEach(node => { node.active = false; });
         this.selectedSlots.forEach((slot, index) => {
             const unlocked = !!unlockedCards[index];
             const hero = selectedCards[index];
@@ -138,22 +152,28 @@ export class BattleHandPanel extends Component {
             const card = this.selectedCardViews[index];
             if (card) card.node.active = unlocked && !!hero;
             if (hero) this.renderSelectedCard(index, hero, levels[hero] ?? 1);
-            const lock = this.lockButtons[index - 2];
-            if (lock) lock.active = index >= 2 && !unlocked;
+            if (!unlocked) {
+                const lock = this.lockButtons[this.lockSlots.length];
+                if (lock) {
+                    lock.setPosition(slot.getPosition());
+                    lock.active = true;
+                    this.lockSlots.push(index);
+                }
+            }
         });
         const canAffordUnselected = candidates.some(hero =>
-            !selectedHeroes.has(hero) && HEROES[hero].cost <= remaining);
-        const showAddPoints = pointsClaimed || remaining <= 1 || !canAffordUnselected;
+            !picked.has(hero) && HEROES[hero].cost <= remaining);
+        const showAddPoints = pointsClaimed || remaining <= 2 || !canAffordUnselected;
         if (this.buttonAddPoints) this.buttonAddPoints.active = showAddPoints;
         if (this.addPointsLabel && pointBonus > 0) this.addPointsLabel.string = `粮草+${pointBonus}`;
         this.setButtonEnabled(this.buttonAddPoints, !this.busy && !pointsClaimed);
         this.setSpriteGrayscale(this.buttonAddPoints, pointsClaimed);
         if (this.buttonFreeRefresh) {
-            this.buttonFreeRefresh.active = !freeRerollUsed;
+            this.buttonFreeRefresh.active = freeRerollsRemaining > 0;
             this.setButtonEnabled(this.buttonFreeRefresh, !this.busy);
         }
         if (this.buttonRefresh) {
-            this.buttonRefresh.active = freeRerollUsed;
+            this.buttonRefresh.active = freeRerollsRemaining <= 0;
             this.setButtonEnabled(this.buttonRefresh, !this.busy);
         }
         this.setButtonEnabled(this.buttonStart, !this.busy);
@@ -161,6 +181,21 @@ export class BattleHandPanel extends Component {
 
     hide(): void {
         if (this.node.isValid) this.node.active = false;
+    }
+
+    setCountdown(remaining: number): void {
+        const label = this.countdownLabel;
+        if (!label?.isValid) return;
+        const seconds = Math.max(0, Math.ceil(Number.isFinite(remaining) ? remaining : 0));
+        label.node.active = true;
+        label.string = `${seconds}s`;
+        label.color = seconds <= COUNTDOWN_URGENT_SECONDS
+            ? COUNTDOWN_URGENT_COLOR
+            : COUNTDOWN_NORMAL_COLOR;
+    }
+
+    hideCountdown(): void {
+        if (this.countdownLabel?.isValid) this.countdownLabel.node.active = false;
     }
 
     get candidateTarget(): Node | undefined {
@@ -186,6 +221,7 @@ export class BattleHandPanel extends Component {
     }
 
     dispose(): void {
+        this.hideCountdown();
         this.bindings.splice(0).forEach(unbind => unbind());
         this.candidates.forEach(view => view.dispose());
         this.selectedCardViews.forEach(view => view.dispose());
@@ -199,10 +235,12 @@ export class BattleHandPanel extends Component {
         this.selectedCardNodes = [];
         this.selectedSlots = [];
         this.lockButtons = [];
+        this.lockSlots = [];
         this.draftCandidates = [];
         this.actions = undefined;
         this.busy = false;
         this.remaining = 0;
+        this.countdownLabel = undefined;
     }
 
     onDestroy(): void { this.dispose(); }

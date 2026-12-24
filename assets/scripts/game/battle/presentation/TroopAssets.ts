@@ -18,6 +18,7 @@ const TROOP_REQUIRED_CLIPS: Partial<Record<HeroId, readonly string[]>> = {
     jiantalou: ['idle', 'attack'],
     dilei: ['idle', 'hit'],
     cike: ['idle', 'walk', 'born', 'attack'],
+    huotongbing: ['idle', 'idle2', 'walk', 'walk2', 'attack', 'attack2'],
 };
 
 /** Loaded only after entering the battle content; no bootstrap resource references. */
@@ -28,8 +29,10 @@ export class TroopAssets {
     deathDuration = 0;
     collision!: sp.SkeletonData;
     reinforcement!: sp.SkeletonData;
+    bufferFire!: sp.SkeletonData;
     collisionDuration = 0;
     reinforcementDuration = 0;
+    bufferFireDuration = 0;
     private tokenBases: sp.SkeletonData[] = [];
     launchers!: readonly [sp.SkeletonData, sp.SkeletonData];
     get tokenBase(): sp.SkeletonData { return this.tokenBases[0]; }
@@ -78,12 +81,15 @@ export class TroopAssets {
         const effects = await Promise.all([
             res.load(BUNDLES.combatShared, 'battle/animations/pengzhuang/zhuanjihuohua', sp.SkeletonData, undefined, 'normal'),
             res.load(BUNDLES.combatShared, 'battle/animations/zengbing/hu_hong_lan_tx', sp.SkeletonData, undefined, 'normal'),
+            res.load(BUNDLES.combatShared, 'battle/animations/buffer_fire/UI_zengyi_tx', sp.SkeletonData, undefined, 'normal'),
         ]);
         active();
-        [this.collision, this.reinforcement] = effects;
+        [this.collision, this.reinforcement, this.bufferFire] = effects;
         this.collisionDuration = this.collision.getRuntimeData()?.findAnimation('animation')?.duration ?? 0;
         this.reinforcementDuration = this.reinforcement.getRuntimeData()?.findAnimation('luodi')?.duration ?? 0;
-        if (!(this.collisionDuration > 0) || !(this.reinforcementDuration > 0)) throw new Error('碰撞或增兵特效动画缺失');
+        this.bufferFireDuration = this.bufferFire.getRuntimeData()?.findAnimation('animation3')?.duration ?? 0;
+        if (!(this.collisionDuration > 0) || !(this.reinforcementDuration > 0) || !(this.bufferFireDuration > 0))
+            throw new Error('碰撞、增兵或增益特效动画缺失');
         await Promise.all(heroes.map(async id => {
             const path = TROOP_PATHS[id]!;
             const data = await res.load(combatBundleForAssetPath(path), path, sp.SkeletonData, undefined, 'critical');

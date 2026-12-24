@@ -1,10 +1,17 @@
 import { _decorator, Button, Component, instantiate, Label, Node, Prefab, Sprite, SpriteFrame, UITransform, isValid, sp } from 'cc';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
 import type { ResourceLoader } from '../../../core/ResourceScope';
+import { BUNDLES } from '../../../core/Bundles';
+import type { CloudBattleRewardItem } from '../../../net/CloudTypes';
+import { GameTables, HERO_TABLE_IDS } from '../../../model/config/GameTables';
+import { HERO_ICON_PATHS } from '../../../model/hero/HeroPortraits';
+import { heroCardTier } from '../../../model/hero/HeroProgress';
+import type { HeroId } from '../../../model/battle/types';
 import type { PlayerProfile } from '../../../model/player/PlayerProfile';
 import { playerRank } from '../../../model/player/PlayerRank';
 import { loadPlayerBadge, PLAYER_RANK_BUNDLE, RANK_LEVEL_PREFAB_PATH } from '../../../ui/common/PlayerUIAssets';
 import { RankLevelAssets, RankLevelView } from '../../../ui/season/RankLevelView';
+import { HeroRewardCardView } from '../../../ui/season/HeroRewardCardView';
 import { AudioService } from '../../../audio/AudioService';
 import { ToastService } from '../../../ui/common/ToastService';
 
@@ -13,11 +20,19 @@ export interface SettlementReward {
     coins: number;
     starsDelta: number;
     merit: number;
+    mode?: 'normal' | 'peak';
+    items?: readonly CloudBattleRewardItem[];
 }
 
 export interface SettlementDoubleActions {
     showAd(): Promise<boolean>;
     claim(): Promise<{ reward: SettlementReward; detail: string }>;
+}
+
+interface RewardCardModel {
+    template: Node;
+    amount: number;
+    item?: CloudBattleRewardItem;
 }
 
 @_decorator.ccclass('BattleSettlementView')
@@ -42,14 +57,30 @@ export class BattleSettlementView extends Component {
     private currentWinner?: 0 | 1 | 'draw';
     private currentReward?: SettlementReward;
     private doubleBusy = false;
-    initialize(data: sp.SkeletonData, victoryArt: SpriteFrame, failureArt: SpriteFrame): void {
+    private rewardResources?: ResourceLoader;
+    private rewardTemplates?: { successCoin: Node; successMerit: Node; failureCoin: Node };
+    private rewardCardTemplate?: Node;
+    private rewardRevision = 0;
+    initialize(data: sp.SkeletonData, victoryArt: SpriteFrame, failureArt: SpriteFrame,
+        rewardCardPrefab: Prefab): void {
         const ui = this.ui ?? (this.ui = new ViewNodes(this.node));
         this.data = data;
+        this.rewardCardTemplate = instantiate(rewardCardPrefab);
         ui.at('ani', sp.Skeleton).skeletonData = data;
         ui.at('bg/victory_icon', Sprite).spriteFrame = victoryArt;
         ui.at('bg/fail_icon', Sprite).spriteFrame = failureArt;
         this.detail = this.node.getChildByPath('Detail')?.getComponent(Label) ?? this.createDetailLabel();
         this.doubleButton = this.node.getChildByName('btn_double')?.getComponent(Button) ?? undefined;
+        const successCoin = this.node.getChildByPath('success_reward/icon_frame_1');
+        const successMerit = this.node.getChildByPath('success_reward/icon_frame_2');
+        const failureCoin = this.node.getChildByPath('failure_reward/icon_frame_1');
+        if (successCoin && successMerit && failureCoin) {
+            this.rewardTemplates = {
+                successCoin: instantiate(successCoin),
+                successMerit: instantiate(successMerit),
+                failureCoin: instantiate(failureCoin),
+            };
+        }
     }
     show(winner: 0 | 1 | 'draw', detail: string, player: Readonly<PlayerProfile>,
         resources: ResourceLoader, back: () => void, reward: SettlementReward,
@@ -58,6 +89,7 @@ export class BattleSettlementView extends Component {
         this.node.active = true;
         this.currentWinner = winner;
         this.currentReward = reward;
+        this.rewardResources = resources;
         this.doubleActions = doubleActions;
         this.doubleBusy = false;
         // The refreshed prefab keeps both result icons authored, but the Spine node
@@ -87,9 +119,96 @@ export class BattleSettlementView extends Component {
     }
     private renderReward(reward: SettlementReward): void {
         if (!reward.ok) return;
-        this.setRewardValue('success_reward/icon_frame_1/value', reward.coins);
-        this.setRewardValue('success_reward/icon_frame_2/value', reward.merit);
-        this.setRewardValue('failure_reward/icon_frame_1/value', reward.coins);
+        const won = this.currentWinner === 0;
+        const container = this.node.getChildByName(won ? 'success_reward' : 'failure_reward');
+        const templates = this.rewardTemplates;
+        if (!container || !templates) {
+            this.setRewardValue('success_reward/icon_frame_1/value', reward.coins);
+            this.setRewardValue('success_reward/icon_frame_2/value', reward.merit);
+            this.setRewardValue('failure_reward/icon_frame_1/value', reward.coins);
+            return;
+        }
+        if (reward.mode !== 'peak') {
+            if (won) {
+                this.fillRewardCards(container, [
+                    { template: templates.successCoin, amount: reward.coins },
+                    { template: templates.successMerit, amount: reward.merit },
+                ], 200);
+            } else {
+                this.fillRewardCards(container, [
+                    { template: templates.failureCoin, amount: reward.coins },
+                ], 0);
+            }
+            return;
+        }
+        const cards: RewardCardModel[] = [{
+            template: won ? templates.successCoin : templates.failureCoin,
+            amount: reward.coins,
+        }];
+        if (this.rewardCardTemplate) {
+            for (const item of reward.items ?? []) {
+                cards.push({
+                    template: this.rewardCardTemplate,
+                    amount: item.amount,
+                    item,
+                });
+            }
+        }
+        this.fillRewardCards(container, cards, 142);
+    }
+    private fillRewardCards(container: Node, cards: readonly RewardCardModel[], spacing: number): void {
+        const revision = ++this.rewardRevision;
+        for (const child of [...container.children]) {
+            child.removeFromParent();
+            child.destroy();
+        }
+        cards.forEach((card, index) => {
+            const node = instantiate(card.template);
+            node.name = card.item ? `reward_card_${index + 1}` : `icon_frame_${index + 1}`;
+            node.active = true;
+            this.setLayer(node, this.node.layer);
+            node.setParent(container);
+            const x = cards.length === 1 ? 0 : (index - (cards.length - 1) / 2) * spacing;
+            node.setPosition(x, 0, 0);
+            if (card.item) {
+                node.setScale(0.75, 0.75, 1);
+                this.renderHeroRewardCard(node, card.item, card.amount, revision);
+                return;
+            }
+            const value = node.getChildByName('value')?.getComponent(Label);
+            if (value) value.string = `x${card.amount}`;
+        });
+    }
+    private renderHeroRewardCard(card: Node, item: CloudBattleRewardItem, amount: number, revision: number): void {
+        const view = card.getComponent(HeroRewardCardView) ?? card.addComponent(HeroRewardCardView);
+        const heroId = this.fragmentHeroId(item);
+        const name = item.name.replace(/碎片$/, '');
+        view.render(name, amount, null);
+        const resources = this.rewardResources;
+        if (!heroId || !resources) return;
+        const path = HERO_ICON_PATHS[heroId];
+        const iconLoad = path
+            ? resources.load(BUNDLES.heroes, path, SpriteFrame, undefined, 'normal').catch(error => {
+                console.warn(`[BattleSettlement] Hero portrait unavailable for ${heroId}`, error);
+                return null;
+            })
+            : Promise.resolve(null);
+        const frameLoad = resources.load(BUNDLES.battleRuntime,
+            `textures/card/card_${heroCardTier(heroId)}/spriteFrame`,
+            SpriteFrame, undefined, 'normal').catch(error => {
+            console.warn(`[BattleSettlement] Hero card frame unavailable for ${heroId}`, error);
+            return null;
+        });
+        void Promise.all([iconLoad, frameLoad]).then(([icon, frame]) => {
+            if (!isValid(this, true) || !isValid(card, true) || revision !== this.rewardRevision) return;
+            view.render(name, amount, icon, frame);
+        });
+    }
+    private fragmentHeroId(item: CloudBattleRewardItem): HeroId | undefined {
+        const key = item.heroKey as HeroId | undefined;
+        if (key && HERO_TABLE_IDS[key] !== undefined) return key;
+        return (Object.keys(HERO_TABLE_IDS) as HeroId[]).find(id =>
+            GameTables.current.hero(id).fragment_item_id === item.itemId);
     }
     private setRewardValue(path: string, value: number): void {
         const label = this.node.getChildByPath(path)?.getComponent(Label);
@@ -232,8 +351,8 @@ export class BattleSettlementView extends Component {
                 return;
             }
             if (isValid(this, true)) {
-                this.renderReward(result.reward);
                 this.currentReward = result.reward;
+                this.renderReward(result.reward);
                 if (this.detail) this.detail.string = result.detail;
             }
             ToastService.show('双倍奖励领取成功');
@@ -264,6 +383,14 @@ export class BattleSettlementView extends Component {
         this.doubleActions = undefined;
         this.currentWinner = undefined;
         this.currentReward = undefined;
+        this.rewardResources = undefined;
+        this.rewardTemplates?.successCoin.destroy();
+        this.rewardTemplates?.successMerit.destroy();
+        this.rewardTemplates?.failureCoin.destroy();
+        this.rewardTemplates = undefined;
+        this.rewardCardTemplate?.destroy();
+        this.rewardCardTemplate = undefined;
+        this.rewardRevision++;
     }
 
     /** The refreshed settlement prefab no longer contains the old Detail node. */

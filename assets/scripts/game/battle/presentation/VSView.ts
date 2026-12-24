@@ -1,18 +1,31 @@
 import { _decorator, Component, isValid, SpriteFrame, sp } from 'cc';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
 import { BattleMatch, MATCH_TIMING } from '../../../model/battle/BattleMatch';
+import { roundIconSlots, seriesWinsRequired } from '../../../model/battle/BattleSeries';
+import type { BattleKind } from '../../../model/battle/types';
 import { PlayerBadgeView } from './PlayerBadgeView';
 import { AudioService } from '../../../audio/AudioService';
 @_decorator.ccclass('VSView')
 export class VSView extends Component {
     private cancel?: () => void;
     private spine?: sp.Skeleton;
-    async play(match: BattleMatch, avatars: SpriteFrame[], data: sp.SkeletonData): Promise<void> {
-        AudioService.play('turnStart', .58, 0);
+    prepare(match: BattleMatch, avatars: SpriteFrame[], battleKind: BattleKind = 'normal'): void {
         // VS backgrounds are authored on the prefab; only player badges are data-driven.
         const ui = new ViewNodes(this.node);
         ui.at('BluePlayer2', PlayerBadgeView).render(match.blue, avatars[match.blue.avatar - 1]);
         ui.at('RedPlayer2', PlayerBadgeView).render(match.red, avatars[match.red.avatar - 1]);
+        const slots = roundIconSlots(seriesWinsRequired(battleKind));
+        for (const player of ['BluePlayer2', 'RedPlayer2']) {
+            const node = ui.at(player, PlayerBadgeView).node;
+            for (const index of [0, 1, 2]) {
+                const icon = node.getChildByName(`ani_round_${index}`);
+                if (icon) icon.active = slots.includes(index);
+            }
+        }
+    }
+    async play(data: sp.SkeletonData): Promise<void> {
+        AudioService.play('turnStart', .58, 0);
+        const ui = new ViewNodes(this.node);
         const spine = ui.at('vs_ani', sp.Skeleton); spine.skeletonData = data;
         this.spine = spine;
         // The prefab keeps vs_ani inactive and has no default animation so instantiation

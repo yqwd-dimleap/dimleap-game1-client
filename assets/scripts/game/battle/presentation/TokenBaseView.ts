@@ -1,7 +1,8 @@
-import { Node, sp } from 'cc';
+import { Node, sp, UITransform } from 'cc';
 import { Team } from '../../../model/config/PrototypeConfig';
 import { TOKEN_BASE_CLIPS } from './TokenBaseConfig';
 type BaseClip = typeof TOKEN_BASE_CLIPS[number];
+const BONUS_FIRE_SCALES = [0, .33, .66, 1] as const;
 
 /** Presentation only: its animated scale never changes the token's Box2D body. */
 export class TokenBaseView {
@@ -18,13 +19,19 @@ export class TokenBaseView {
     private durations = new Map<BaseClip, number>();
     private bornUsesMount = false;
     private readonly skin: string;
-    constructor(private readonly node: Node, private readonly bases: readonly sp.SkeletonData[], team: Team, placed = false) {
+    private bonusLevel = 0;
+    private readonly fireData?: sp.SkeletonData;
+    private fire?: sp.Skeleton;
+    private firePlaying = false;
+    constructor(private readonly node: Node, private readonly bases: readonly sp.SkeletonData[], team: Team,
+        placed = false, fireData?: sp.SkeletonData) {
         this.skeleton = node.getComponent(sp.Skeleton)!;
         this.mount = node.getChildByName('BoneMount')!;
         this.troops = this.mount?.getChildByName('Troops')!;
         if (!this.skeleton || !this.mount || !this.troops) throw new Error('HeroToken/Board requires Spine and BoneMount/Troops');
         const data = bases[0];
         if (!data) throw new Error('底座 Spine 资源尚未加载');
+        this.fireData = fireData;
         this.clip = placed ? 'idle2' : 'born'; this.landed = placed;
         this.skeleton.setAnimationCacheMode(sp.Skeleton.AnimationCacheMode.REALTIME);
         this.skeleton.enableBatch = true;
@@ -39,13 +46,18 @@ export class TokenBaseView {
     get appearing(): boolean { return this.clip === 'born' && !this.hidden; }
     setBonusLevel(level: number): void {
         const index = Number.isFinite(level) ? Math.max(0, Math.min(3, Math.floor(level))) : 0;
+        this.bonusLevel = index;
         const data = this.bases[index] ?? this.bases[0];
-        if (!data || this.skeleton.skeletonData === data) return;
-        this.skeleton.skeletonData = data;
-        this.bornUsesMount = !!(data.skeletonJson as any)?.animations?.born?.bones?.bone?.scale;
-        if (!this.started || this.hidden) return;
-        this.prepare();
-        this.play();
+        if (data && this.skeleton.skeletonData !== data) {
+            this.skeleton.skeletonData = data;
+            this.bornUsesMount = !!(data.skeletonJson as any)?.animations?.born?.bones?.bone?.scale;
+            if (this.started && !this.hidden) {
+                this.prepare();
+                this.play();
+                return;
+            }
+        }
+        this.syncBonusEffect();
     }
     setAngle(degrees: number): void {
         this.angle = degrees; this.node.angle = degrees;
@@ -76,10 +88,12 @@ export class TokenBaseView {
             const once = this.clip === 'born' || this.clip === 'luodi' || this.clip === 'xiaoshi';
             const duration = this.durations.get(this.clip)!;
             const delta = once ? Math.min(remaining, Math.max(0, duration - this.elapsed)) : remaining;
-            this.advance(delta); this.elapsed += delta; remaining -= delta;
+            this.advance(delta); this.advanceBonusEffect(delta);
+            this.elapsed += delta; remaining -= delta;
             if (!once || this.elapsed + 1e-7 < duration) break;
             if (this.clip === 'xiaoshi') {
                 this.hidden = true; this.node.active = false;
+                this.stopBonusEffect();
             } else this.change(this.clip === 'born' ? 'idle' : 'idle2');
         }
         this.syncMount();
@@ -104,12 +118,61 @@ export class TokenBaseView {
         const entry = this.skeleton.setAnimation(0, this.clip, this.clip === 'idle' || this.clip === 'idle2');
         if (entry) entry.mixDuration = 0;
         this.advance(0); this.syncMount();
+        this.syncBonusEffect(true);
     }
     private advance(dt: number): void {
         // One clock owns animation and mount updates. The engine's later Spine pass stays paused.
         this.skeleton.paused = false;
         this.skeleton.updateAnimation(dt);
         this.skeleton.paused = true;
+    }
+    private syncBonusEffect(restart = false): void {
+        const active = this.started && !this.hidden && this.bonusLevel > 0 && this.clip === 'idle2';
+        if (!active) { this.stopBonusEffect(); return; }
+        const fire = this.ensureBonusEffect();
+        if (!fire) return;
+        const scale = BONUS_FIRE_SCALES[this.bonusLevel] ?? 1;
+        fire.node.setScale(scale, scale, 1);
+        if (this.firePlaying && !restart) return;
+        fire.node.active = true;
+        fire.setSkin('default');
+        fire.setToSetupPose();
+        const entry = fire.setAnimation(0, 'animation3', true);
+        if (!entry) throw new Error('增益特效动画缺失：UI_zengyi_tx/animation3');
+        entry.mixDuration = 0;
+        this.firePlaying = true;
+        this.advanceBonusEffect(0);
+    }
+    private ensureBonusEffect(): sp.Skeleton | undefined {
+        if (this.fire) return this.fire;
+        if (!this.fireData) return undefined;
+        const node = new Node('BonusFire');
+        node.layer = this.node.layer;
+        node.active = false;
+        node.setPosition(0, 0, 0);
+        node.setScale(1, 1, 1);
+        node.addComponent(UITransform).setContentSize(1, 1);
+        this.node.addChild(node);
+        node.setSiblingIndex(this.node.children.length - 1);
+        const fire = node.addComponent(sp.Skeleton);
+        fire.setAnimationCacheMode(sp.Skeleton.AnimationCacheMode.REALTIME);
+        fire.enableBatch = true;
+        fire.skeletonData = this.fireData;
+        fire.paused = true;
+        this.fire = fire;
+        return fire;
+    }
+    private advanceBonusEffect(dt: number): void {
+        if (!this.firePlaying || !this.fire) return;
+        this.fire.paused = false;
+        this.fire.updateAnimation(dt);
+        this.fire.paused = true;
+    }
+    private stopBonusEffect(): void {
+        this.firePlaying = false;
+        if (!this.fire) return;
+        this.fire.clearTracks();
+        this.fire.node.active = false;
     }
     private syncMount(): void {
         // Creator synchronizes the authored root/bone socket after component updates.

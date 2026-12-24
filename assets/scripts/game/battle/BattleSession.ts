@@ -1,6 +1,7 @@
 import { RULES, ZONES } from '../../model/config/PrototypeConfig';
 import type { HeroId, Zone, Team } from '../../model/battle/types';
 import { DeploymentBudget } from '../../model/battle/DeploymentBudget';
+import { defaultDraftSlotUnlocks, defaultFreeDraftRerolls } from '../../model/battle/BattleSeries';
 import { STARTER_LINEUP } from '../../model/hero/HeroProgress';
 import type { Shot } from '../../model/battle/ThrowMath';
 import type { CombatObstacle } from '../../model/battle/CombatCollision';
@@ -24,14 +25,16 @@ export class BattleSession {
     hand: HeroId[] = [];
     enemyHand: HeroId[] = [];
     draftCandidates: HeroId[] = [];
+    draftPickedCandidates: HeroId[] = [];
     draftCards: (HeroId | null)[] = Array.from({ length: 6 }, () => null);
-    draftCardUnlocks: boolean[] = [true, true, false, false, false, false];
+    draftCardUnlocks: boolean[] = defaultDraftSlotUnlocks();
     activeCardIndex = 0;
     cardSelectionAdPending = false;
     cardSelectionPointsClaimed = false;
-    cardSelectionFreeRerollUsed = false;
+    cardSelectionFreeRerollsRemaining = defaultFreeDraftRerolls();
     cardSelectionPointBonus = 0;
     blueDraftCostsCommitted = false;
+    redPlayIndex = 0;
     budget = new DeploymentBudget(STARTER_LINEUP, STARTER_LINEUP);
     timer = 0;
     quiet = 0;

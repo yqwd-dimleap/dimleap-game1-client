@@ -1,4 +1,4 @@
-import { _decorator, Button, game, instantiate, isValid, Node, Prefab, SpriteFrame, sp, PhysicsSystem2D } from 'cc';
+import { _decorator, Button, game, Game, instantiate, isValid, Node, Prefab, ProgressBar, SpriteFrame, sp, PhysicsSystem2D } from 'cc';
 import { ResourceScope } from '../../core/ResourceScope';
 import { BUNDLES } from '../../core/Bundles';
 import { createBattleMatch } from '../../model/battle/BattleMatch';
@@ -21,6 +21,9 @@ import { RemoteContentPrewarm } from '../battle/tutorial/RemotePrewarm';
 import { AudioService } from '../../audio/AudioService';
 import { AUDIO_CLIPS } from '../../audio/AudioCatalog';
 import { canUseSidebarEntry } from '../../sdk/Platform';
+import type { BattleKind } from '../../model/battle/types';
+import { ApiError } from '../../net/Api';
+import type { CloudPeakState } from '../../net/CloudTypes';
 const { ccclass } = _decorator;
 
 /** The current authored home page owns only its battle entry. BottomNav owns page navigation. */
@@ -28,7 +31,9 @@ const { ccclass } = _decorator;
 export class HomeController extends UIBase {
     private middle?: MiddleNavView;
     private battleButton?: Button;
-    private readonly onBattleButtonClick = (): void => { void this.enterBattle(); };
+    private battle2Button?: Button;
+    private readonly onBattleButtonClick = (): void => { void this.enterBattle('normal'); };
+    private readonly onBattle2ButtonClick = (): void => { void this.enterBattle('peak'); };
     private sidebarButton?: Button;
     private readonly onSidebarButtonClick = (): void => {
         AudioService.playButton();
@@ -45,6 +50,11 @@ export class HomeController extends UIBase {
     private profileOff?: () => void;
     private disposed = false;
     private meritGeneration = 0;
+    private peakProgressBar?: ProgressBar;
+    private peakSpine?: sp.Skeleton;
+    private peakSpineClip = '';
+    private peakResetTimer?: ReturnType<typeof setTimeout>;
+    private peakOff?: () => void;
     private settings?: PlayerSettingsController;
     private rewards?: MeritRewardController;
     private playerInfo?: PlayerInfoView;
@@ -53,11 +63,16 @@ export class HomeController extends UIBase {
     navigationBusy?: (busy: boolean) => void;
     waiting?: (visible: boolean) => void;
     report?: (message: string) => void;
+    private readonly onAppShow = (): void => {
+        if (this.disposed || !isValid(this, true) || !this.node.activeInHierarchy) return;
+        void this.refreshPeakProgress();
+    };
     async initialize(resources: ResourceScope, modals: ModalPresenter): Promise<void> {
         game.frameRate = 30; PhysicsSystem2D.instance.enable = false;
         const player = this.node.getChildByName('PlayerInfo')?.getComponent(PlayerInfoView);
         if (!player) throw new Error('HomeView requires PlayerInfo/PlayerInfoView');
         const app = GameApp.instance;
+        this.bindPeakProgress(app);
         this.playerInfo = player;
         this.settings = new PlayerSettingsController(
             app, modals, message => this.report?.(message),
@@ -108,6 +123,15 @@ export class HomeController extends UIBase {
             this.battleButton.node.on(Button.EventType.CLICK, this.onBattleButtonClick, this);
             this.battleButton.interactable = true;
         }
+        const battle2Node = this.node.getChildByName('btn_battle2');
+        if (battle2Node) {
+            this.battle2Button = battle2Node.getComponent(Button) ?? undefined;
+            if (!this.battle2Button) throw new Error('HomeView btn_battle2 requires Button');
+            battle2Node.on(Button.EventType.CLICK, this.onBattle2ButtonClick, this);
+            this.battle2Button.interactable = true;
+        }
+        this.renderPeakProgress(app.peakDaily);
+        game.on(Game.EVENT_SHOW, this.onAppShow, this);
         StartupTrace.mark('home-interactive');
         // MainPageRouter calls show() immediately after initialize(). Keep music ownership
         // there so the first render does not queue two plays against the same audio source.
@@ -117,9 +141,67 @@ export class HomeController extends UIBase {
         // Cached home pages do not run initialize again after returning from battle.
         AudioService.playMusic(AUDIO_CLIPS.musicMenu);
         this.refreshMiddleMerit();
+        this.renderPeakProgress(GameApp.instance.peakDaily);
+        void this.refreshPeakProgress();
         RemoteContentPrewarm.startAfterHome(GameApp.instance, () => !this.disposed && !this.busy);
     }
     hide(): void {}
+    private bindPeakProgress(app: GameApp): void {
+        const progressNode = this.node.getChildByName('ProgressBar');
+        this.peakProgressBar = progressNode?.getComponent(ProgressBar) ?? undefined;
+        if (progressNode && !this.peakProgressBar) throw new Error('HomeView ProgressBar requires cc.ProgressBar');
+        const spineNode = this.node.getChildByName('spine_btn_2');
+        this.peakSpine = spineNode?.getComponent(sp.Skeleton) ?? undefined;
+        if (spineNode && !this.peakSpine) throw new Error('HomeView spine_btn_2 requires sp.Skeleton');
+        this.peakOff = app.events.on('peak:changed', state => {
+            if (!this.disposed && isValid(this, true)) this.renderPeakProgress(state);
+        });
+    }
+    private async refreshPeakProgress(): Promise<void> {
+        try {
+            const state = await GameApp.instance.refreshPeakState();
+            if (this.disposed || !isValid(this, true)) return;
+            this.renderPeakProgress(state);
+        } catch (error) {
+            console.warn('[Home] peak progress refresh failed', error);
+        }
+    }
+    private renderPeakProgress(state: Readonly<CloudPeakState>): void {
+        if (this.disposed) return;
+        const progress = Number.isFinite(state.progress)
+            ? Math.max(0, Math.min(1, state.progress))
+            : Math.max(0, Math.min(1, state.steps / 3));
+        if (this.peakProgressBar && isValid(this.peakProgressBar, true)) {
+            this.peakProgressBar.progress = progress;
+        }
+        const skeleton = this.peakSpine;
+        if (skeleton && isValid(skeleton, true) && skeleton.skeletonData) {
+            const clip = progress >= 1 - 1e-6 ? 'idle2' : 'idle';
+            if (this.peakSpineClip !== clip) {
+                const animation = clip === 'idle2' && !skeleton.findAnimation('idle2') ? 'idle' : clip;
+                if (skeleton.findAnimation(animation)) {
+                    skeleton.clearTracks();
+                    skeleton.setToSetupPose();
+                    skeleton.paused = false;
+                    skeleton.timeScale = 1;
+                    skeleton.setAnimation(0, animation, true);
+                    this.peakSpineClip = animation;
+                }
+            }
+        }
+        if (this.peakResetTimer !== undefined) {
+            clearTimeout(this.peakResetTimer);
+            this.peakResetTimer = undefined;
+        }
+        const resetAt = Date.parse(state.nextResetAt);
+        if (!Number.isFinite(resetAt)) return;
+        const delay = resetAt - Date.now() + 1000;
+        if (delay <= 0 || delay > 2_147_483_647) return;
+        this.peakResetTimer = setTimeout(() => {
+            this.peakResetTimer = undefined;
+            if (!this.disposed && isValid(this, true)) void this.refreshPeakProgress();
+        }, delay);
+    }
     private refreshMiddleMerit(): void {
         if (!this.middle || this.disposed) return;
         const generation = ++this.meritGeneration;
@@ -131,19 +213,27 @@ export class HomeController extends UIBase {
                 this.middle?.renderMerit(snapshot.season);
         }).catch(error => console.warn('[MiddleNav] season merit refresh failed:', error));
     }
-    private async enterBattle(): Promise<void> {
+    private setBattleButtonsEnabled(enabled: boolean): void {
+        if (this.battleButton) this.battleButton.interactable = enabled;
+        if (this.battle2Button) this.battle2Button.interactable = enabled;
+    }
+    private async enterBattle(kind: BattleKind = 'normal'): Promise<void> {
         if (this.busy) return;
         AudioService.playButton();
-        if (!GameApp.instance.heroes.snapshot().lineup.some(Boolean)) {
+        const app = GameApp.instance;
+        if (!app.heroes.snapshot().lineup.some(Boolean)) {
             ToastService.show('至少选择一个英雄上阵');
+            return;
+        }
+        if (kind === 'peak' && !app.tutorial.needsTutorial() && !app.peakDaily.available) {
+            ToastService.show('巅峰对决进度未满，请先通过普通战斗胜利提升进度');
             return;
         }
         AudioService.stopMusic();
         this.busy = true;
         if (this.middle) this.middle.setEnabled(false);
-        if (this.battleButton) this.battleButton.interactable = false;
+        this.setBattleButtonsEnabled(false);
         this.navigationBusy?.(true);
-        const app = GameApp.instance;
         const waiting = this.waiting;
         const needsDownload = RemoteContentPrewarm.isPending() ||
             [BUNDLES.battleRuntime, BUNDLES.heroes, BUNDLES.map, BUNDLES.combatShared, BUNDLES.combatHeroes]
@@ -156,7 +246,8 @@ export class HomeController extends UIBase {
             if (app.tutorial.needsTutorial()) {
                 await app.startTutorialBattle();
             }
-            else await app.startBattle();
+            else await app.startBattle(kind);
+            const battleKind: BattleKind = app.isTutorialBattle ? 'normal' : kind;
             const [prefab, avatars] = await Promise.all([
                 scope.load(BUNDLES.battleRuntime, 'prefabs/MatchView', Prefab),
                 loadPlayerAvatars(scope),
@@ -166,14 +257,15 @@ export class HomeController extends UIBase {
             this.matching = instantiate(prefab as Prefab);
             if (!this.mountOverlay) throw new Error('Home overlay host missing');
             this.mountOverlay(this.matching);
-            const view = this.matching.getComponent(MatchView)!; view.initialize(match, avatars as SpriteFrame[]);
+            const view = this.matching.getComponent(MatchView)!;
+            view.initialize(match, avatars as SpriteFrame[], undefined, battleKind);
             handedOffMatch = MatchOverlayHandoff.hold(this.matching, scope);
             // Ownership moved to the persistent handoff entry; the home scene must not
             // destroy the matching view while the battle scene is being activated.
             this.matching = undefined;
             this.matchResources = undefined;
             void scope.load(BUNDLES.battleRuntime, MATCH_SPINE_PATH, sp.SkeletonData).then(data => {
-                if (isValid(view, true)) view.animate(data);
+                if (isValid(view, true)) view.animate(data, battleKind);
             }).catch(error => { if (isValid(view, true)) view.fail(error); });
             await SceneFlow.instance.enter('battle', state => { if (isValid(view, true)) view.progress(state.progress); });
         } catch (error) {
@@ -183,11 +275,17 @@ export class HomeController extends UIBase {
             if (!isValid(this, true)) return;
             this.busy = false;
             if (this.middle) this.middle.setEnabled(true);
-            if (this.battleButton) this.battleButton.interactable = true;
+            this.setBattleButtonsEnabled(true);
             this.navigationBusy?.(false);
             console.error('[Home] battle load failed', error);
             AudioService.playMusic(AUDIO_CLIPS.musicMenu);
-            this.report?.(`战斗加载失败，可再次点击开始战斗重试：${String(error)}`);
+            if (error instanceof ApiError && error.code === 'PEAK_DAILY_PROGRESS_REQUIRED') {
+                this.report?.('');
+                ToastService.show(error.message);
+                void this.refreshPeakProgress();
+            } else {
+                this.report?.(`战斗加载失败，可再次点击开始战斗重试：${String(error)}`);
+            }
         } finally {
             if (needsDownload) waiting?.(false);
         }
@@ -199,12 +297,26 @@ export class HomeController extends UIBase {
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true; this.meritGeneration++;
+        if (this.peakResetTimer !== undefined) {
+            clearTimeout(this.peakResetTimer);
+            this.peakResetTimer = undefined;
+        }
+        this.peakOff?.();
+        this.peakOff = undefined;
+        game.off(Game.EVENT_SHOW, this.onAppShow, this);
+        this.peakProgressBar = undefined;
+        this.peakSpine = undefined;
+        this.peakSpineClip = '';
         this.middle = undefined;
         this.profileOff?.(); this.profileOff = undefined;
         if (this.battleButton && isValid(this.battleButton.node, true)) {
             this.battleButton.node.off(Button.EventType.CLICK, this.onBattleButtonClick, this);
         }
         this.battleButton = undefined;
+        if (this.battle2Button && isValid(this.battle2Button.node, true)) {
+            this.battle2Button.node.off(Button.EventType.CLICK, this.onBattle2ButtonClick, this);
+        }
+        this.battle2Button = undefined;
         if (this.sidebarButton && isValid(this.sidebarButton.node, true)) {
             this.sidebarButton.node.off(Button.EventType.CLICK, this.onSidebarButtonClick, this);
         }

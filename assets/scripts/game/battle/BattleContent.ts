@@ -34,7 +34,8 @@ export const HERO_RANGED_ART: Partial<Record<HeroId, {
     flightDuration?: number; impactPlaybackRate?: number; leftFlightClip?: 'attack' | 'attack2';
 }>> = {
     // Animated projectile centers in exported Spine coordinates; hit clips keep their own origin.
-    sunquan: { path: 'heroes/animations/sunquan/Y_sunquan_tx', flight: true, axis: 90, impact: 'hit', flightCenter: { x: .1, y: -79.56 } },
+    sunquan: { path: 'heroes/animations/sunquan/Y_sunquan_tx', flight: true, axis: 90, impact: 'hit',
+        flightCenter: { x: .1, y: -79.56 }, scale: .4, impactScale: .4 },
     // These exports are lightning/wind at the destination, not travelling arrows.
     simayi: { path: 'heroes/animations/simayi/Y_simayi_tx', flight: false, axis: 0, impact: 'attack' },
     zhugeliang: { path: 'heroes/animations/zhugeliang/Y_zhugeliang_tx', flight: false, axis: 0, impact: 'attack' },
@@ -114,7 +115,8 @@ export function battleContentReferences(ids: readonly string[]): CombatContentRe
     const paths = [
         ...TOKEN_BASE_PATHS.map(path => `battle/${path}`),
         'battle/animations/dangong/nu_lan', 'battle/animations/dangong/nu_hong',
-        'battle/animations/pengzhuang/zhuanjihuohua', 'battle/animations/zengbing/hu_hong_lan_tx', 'battle/animations/death/si_tongyong',
+        'battle/animations/pengzhuang/zhuanjihuohua', 'battle/animations/zengbing/hu_hong_lan_tx',
+        'battle/animations/buffer_fire/UI_zengyi_tx', 'battle/animations/death/si_tongyong',
         ...ids.map(id => BATTLE_TROOP_PATHS[id]),
         ...ids.map(id => HERO_MELEE_EFFECTS[id as HeroId] ?? HERO_RANGED_ART[id as HeroId]?.path ?? '').filter(Boolean),
         ...ids.map(id => { const attack = rangedAttack(id as HeroId); return attack && !HERO_RANGED_ART[id as HeroId] ? `heroes/animations/batched/${attack.kind}` : ''; }).filter(Boolean),

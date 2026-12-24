@@ -1,6 +1,6 @@
 import { _decorator, Component, instantiate, isValid, Node, SpriteFrame, sp, tween, Tween, UIOpacity, UITransform, Vec3 } from 'cc';
 import type { BattleMatch } from '../../../model/battle/BattleMatch';
-import { livesBeforeRound } from '../../../model/battle/BattleSeries';
+import { livesBeforeRound, roundIconIndexForLife, visibleRoundIconSlots } from '../../../model/battle/BattleSeries';
 import type { Team } from '../../../model/battle/types';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
 import { PlayerBadgeView } from './PlayerBadgeView';
@@ -27,11 +27,17 @@ export class RoundSettlementView extends Component {
         }
         this.nodes.path('red_arrow').active = false;
         this.nodes.path('blue_arrow').active = false;
+        for (const player of ['BluePlayer2', 'RedPlayer2']) {
+            for (const index of [0, 1, 2]) {
+                this.nodes.path(`${player}/ani_round_${index}`).active = false;
+            }
+        }
         this.node.active = false;
     }
 
     async play(winner: Team, match: BattleMatch, avatars: readonly SpriteFrame[],
         lives: readonly [number, number], maxLives = 2): Promise<void> {
+        maxLives = Math.max(2, Math.min(3, Math.floor(maxLives)));
         const request = ++this.playRequest;
         this.node.active = true;
         this.clearArrows();
@@ -49,8 +55,9 @@ export class RoundSettlementView extends Component {
         this.nodes.at('BluePlayer2', PlayerBadgeView).render(match.blue, avatars[match.blue.avatar - 1]);
         this.nodes.at('RedPlayer2', PlayerBadgeView).render(match.red, avatars[match.red.avatar - 1]);
         const roundLives = livesBeforeRound(lives, winner, maxLives);
-        const targetRound = Math.max(1, Math.min(maxLives, roundLives[winner === 0 ? 1 : 0]));
-        this.prepareRoundIcons(roundLives, winner, targetRound, maxLives);
+        const targetLife = Math.max(1, Math.min(maxLives, roundLives[winner === 0 ? 1 : 0]));
+        const targetIcon = roundIconIndexForLife(maxLives, targetLife);
+        this.prepareRoundIcons(roundLives, winner, targetIcon, maxLives);
 
         const background = this.nodes.at('background_ani', sp.Skeleton);
         background.node.active = true;
@@ -66,8 +73,8 @@ export class RoundSettlementView extends Component {
         ]);
         if (request !== this.playRequest || !isValid(this, true)) return;
 
-        const volley = this.fireWinnerVolley(winner, targetRound);
-        const hit = this.playWinnerHit(winner, targetRound);
+        const volley = this.fireWinnerVolley(winner, targetIcon);
+        const hit = this.playWinnerHit(winner, targetIcon);
         await Promise.all([volley, hit]);
         if (request !== this.playRequest || !isValid(this, true)) return;
 
@@ -96,13 +103,14 @@ export class RoundSettlementView extends Component {
         this.ui = undefined;
     }
 
-    private prepareRoundIcons(lives: readonly [number, number], winner: Team, targetRound: number,
+    private prepareRoundIcons(lives: readonly [number, number], winner: Team, targetIcon: number,
         maxLives = 2): void {
         for (const [team, player, skin] of [[0, 'BluePlayer2', 'lan'], [1, 'RedPlayer2', 'hong']] as const) {
-            for (const index of [1, 2]) {
+            const visible = new Set(visibleRoundIconSlots(maxLives, lives[team]));
+            for (const index of [0, 1, 2]) {
                 const icon = this.nodes.at(`${player}/ani_round_${index}`, sp.Skeleton);
-                const target = winner !== team && index === targetRound;
-                icon.node.active = index <= maxLives && (lives[team] >= index || target);
+                const target = winner !== team && index === targetIcon;
+                icon.node.active = visible.has(index) || target;
                 if (!icon.node.active) continue;
                 icon.setSkin(skin);
                 icon.setAnimation(0, 'idle', true);
@@ -110,13 +118,13 @@ export class RoundSettlementView extends Component {
         }
     }
 
-    private async fireWinnerVolley(winner: Team, targetRound: number): Promise<void> {
+    private async fireWinnerVolley(winner: Team, targetIcon: number): Promise<void> {
         const request = this.playRequest;
         const winnerPlayer = winner === 0 ? 'BluePlayer2' : 'RedPlayer2';
         const loserPlayer = winner === 0 ? 'RedPlayer2' : 'BluePlayer2';
         const arrowName = winner === 0 ? 'blue_arrow' : 'red_arrow';
         const source = this.localPosition(this.nodes.path(`${winnerPlayer}/avatar_sprite`));
-        const target = this.localPosition(this.nodes.path(`${loserPlayer}/ani_round_${targetRound}`));
+        const target = this.localPosition(this.nodes.path(`${loserPlayer}/ani_round_${targetIcon}`));
         const template = this.nodes.path(arrowName);
         const flights: Promise<void>[] = [];
         for (let index = 0; index < RoundSettlementView.ARROW_COUNT; index++) {
@@ -168,13 +176,13 @@ export class RoundSettlementView extends Component {
         await Promise.all(flights);
     }
 
-    private async playWinnerHit(winner: Team, targetRound: number): Promise<void> {
+    private async playWinnerHit(winner: Team, targetIcon: number): Promise<void> {
         const request = this.playRequest;
         await this.wait(RoundSettlementView.ARROW_FLIGHT);
         if (request !== this.playRequest || !isValid(this, true)) return;
         const loserPlayer = winner === 0 ? 'RedPlayer2' : 'BluePlayer2';
         const skin = winner === 0 ? 'hong' : 'lan';
-        const hit = this.nodes.at(`${loserPlayer}/ani_round_${targetRound}`, sp.Skeleton);
+        const hit = this.nodes.at(`${loserPlayer}/ani_round_${targetIcon}`, sp.Skeleton);
         hit.node.active = true;
         hit.setSkin(skin);
         hit.paused = false;

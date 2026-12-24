@@ -49,7 +49,7 @@ export class TokenBody extends Component {
         this.id = id; this.team = team; this.hero = hero; this.launched = live; this.enteredArena = live && insideArena(this.node.position);
         this.assets = assets; this.shownCount = -1;
         const base = this.node.getChildByName('Board')!;
-        this.baseView = new TokenBaseView(base, assets.tokenBaseVariants, team, live);
+        this.baseView = new TokenBaseView(base, assets.tokenBaseVariants, team, live, assets.bufferFire);
         base.setScale(BATTLE_VISUAL_SCALE.tokenBase, BATTLE_VISUAL_SCALE.tokenBase, 1);
         const glyph = this.node.getChildByName('Glyph')!.getComponent(Label)!;
         glyph.string = HEROES[hero].glyph; glyph.fontSize = 36; glyph.isBold = true;

@@ -12,11 +12,19 @@ export interface CloudPlayerState {
     tutorialCompleted: boolean;
 }
 export interface CloudTutorialState { tutorialCompleted: boolean }
+export interface CloudPeakState {
+    date: string;
+    steps: number;
+    progress: number;
+    available: boolean;
+    nextResetAt: string;
+}
 export interface CloudBootstrap {
     player: CloudPlayerState;
     heroes: Record<string, CloudHeroProgress>;
     season: { seasonId: string; merit: number; claimedMilestoneIds: string[] };
     configVersion: string;
+    peak?: CloudPeakState;
     /** Server-verified Douyin openid exposed for client analytics only when provider is tt. */
     analyticsClientId?: string;
 }
@@ -24,7 +32,8 @@ export interface CloudDifficulty {
     difficultyId: number;
     name: string;
     enemyHeroLevel: number;
-    heroPool: readonly number[];
+    heroPools: readonly (readonly number[])[];
+    challengeHeroPools: readonly (readonly number[])[];
     aimErrorDeg: number;
     powerErrorRatio: number;
     zoneBase: number;
@@ -32,6 +41,7 @@ export interface CloudDifficulty {
     contestZoneBonus: number;
     displaceEnemyWeight: number;
     actionPoint: number;
+    challengeActionPoint: number;
 }
 export interface CloudBattleStart {
     battleId: string;
@@ -39,13 +49,25 @@ export interface CloudBattleStart {
     configVersion: string;
     rankId: number;
     netStars: number;
+    mode?: 'normal' | 'peak';
+    peak?: CloudPeakState;
     difficulty: CloudDifficulty;
     map: { mapId: string; zoneSeed: number };
+}
+export interface CloudBattleRewardItem {
+    itemId: number;
+    name: string;
+    amount: number;
+    heroKey?: string;
+    tier?: number;
+    tierName?: string;
 }
 export interface CloudBattleResult {
     duplicate: boolean;
     reward: {
         result: 'win' | 'loss';
+        mode?: 'normal' | 'peak';
+        items?: readonly CloudBattleRewardItem[];
         coins: number;
         starsDelta: number;
         merit: number;
@@ -53,6 +75,8 @@ export interface CloudBattleResult {
         starsAfter: number;
     };
     player: { coins: number; netStars: number; matches: number; merit: number };
+    heroes?: Record<string, CloudHeroProgress>;
+    peak?: CloudPeakState;
 }
 export interface CloudRankEntry {
     playerId: string;

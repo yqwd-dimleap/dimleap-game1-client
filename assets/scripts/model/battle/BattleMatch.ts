@@ -1,4 +1,4 @@
-import { HeroId } from './types';
+import { BattleKind, HeroId } from './types';
 import { GameTables } from '../config/GameTables';
 import { drawRankedBattleHand, type BattleHandCard } from './BattleHand';
 /** Local opponent simulation; one identity is reused throughout matching, VS and battle. */
@@ -6,6 +6,13 @@ export interface MatchIdentity { nickname: string; avatar: number }
 export interface BattleMatch { startedAt: number; blue: MatchIdentity; red: MatchIdentity }
 /** Matching (including opponent lock) takes 2s; the complete VS clip takes another 2s. */
 export const MATCH_TIMING = Object.freeze({ matching: 2, lock: 0.15, vs: 2, vsHold: 1.5, candidate: 0.12 });
+export const MATCH_ANIMATIONS: Readonly<Record<BattleKind, string>> = Object.freeze({
+    normal: 'pipeizhong',
+    peak: 'juezhan_pipeizhong',
+});
+export function matchAnimationForBattle(kind: BattleKind = 'normal'): string {
+    return MATCH_ANIMATIONS[kind] ?? MATCH_ANIMATIONS.normal;
+}
 export function matchSearchWait(startedAt: number, now = Date.now()): number {
     return Math.max(0, MATCH_TIMING.matching - MATCH_TIMING.lock - Math.max(0, now - startedAt) / 1000);
 }

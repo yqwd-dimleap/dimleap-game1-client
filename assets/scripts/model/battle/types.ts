@@ -1,4 +1,5 @@
 export type Team = 0 | 1;
+export type BattleKind = 'normal' | 'peak';
 export type HeroId = 'archer' | 'cavalry' | 'shield' | 'swordsman' | 'gongnuche' | 'huopaoche' | 'guanyu' | 'zhangfei' | 'liubei' | 'lvbu' | 'huangzhong' | 'zhugeliang' | 'simayi' | 'caocao' | 'sunquan' | 'zhaoyun' | 'zhouyu' | 'xiaoqiao' | 'dianwei' | 'jiantalou' | 'huotongbing' | 'dilei' | 'xiangbing' | 'cike';
 export interface Point { x: number; y: number }
 export interface ArenaEdges { left: number; right: number; bottom: number; top: number }

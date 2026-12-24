@@ -12,11 +12,11 @@ export interface RangedAttack {
     /** Resolve the impact around the locked target's current body; false uses the authored landing point. */
     seekTarget?: boolean;
 }
-const BOW_ARC = { speed: 300, arc: true, minFlight: .8, maxFlight: 1.35, minArcHeight: 110, arcHeightRatio: .5 } as const;
+const BOW_ARC = { speed: 480, arc: true, minFlight: .4, maxFlight: 1.35, minArcHeight: 110, arcHeightRatio: .5 } as const;
 const RANGED: Partial<Record<HeroId, RangedAttack>> = {
     // Flight time controls pacing; height controls the shape. Keep both in model seconds/units.
     archer: {
-        kind: 'arrow', speed: 300, arc: true, radius: 3,
+        kind: 'arrow', speed: 400, arc: true, radius: 3,
         minFlight: .8, maxFlight: 1.35, minArcHeight: 110, arcHeightRatio: .5,
         hitRadius: 30, maxTargets: 3, seekTarget: true
     },
@@ -27,18 +27,18 @@ const RANGED: Partial<Record<HeroId, RangedAttack>> = {
     },
     // Mage artwork is a destination strike rather than a travelling body, so its
     // collision is intentionally wider and follows the current target at impact.
-    zhugeliang: { kind: 'shell', speed: 340, arc: true, radius: 6, hitRadius: 78, seekTarget: true },
-    simayi: { kind: 'shell', speed: 340, arc: true, radius: 6, hitRadius: 58, maxTargets: 5, seekTarget: true },
-    xiaoqiao: { kind: 'shell', speed: 340, arc: true, radius: 6, hitRadius: 52, maxTargets: 4, seekTarget: true },
-    sunquan: { kind: 'shell', speed: 340, arc: true, radius: 6, launchX: 0, launchHeight: 100, launchLead: 57.74,
-        hitRadius: 38, maxTargets: 3, seekTarget: true },
-    gongnuche: { kind: 'bolt', speed: 300, arc: false, radius: 5, launchHeight: 50, hitRadius: 42, maxTargets: 4 },
+    zhugeliang: { kind: 'shell', speed: 460, arc: true, radius: 6, hitRadius: 78, seekTarget: true },
+    simayi: { kind: 'shell', speed: 460, arc: true, radius: 6, hitRadius: 58, maxTargets: 5, seekTarget: true },
+    xiaoqiao: { kind: 'shell', speed: 460, arc: true, radius: 6, hitRadius: 52, maxTargets: 4, seekTarget: true },
+    sunquan: { kind: 'shell', speed: 500, arc: true, radius: 3, launchX: 0, launchHeight: 100, launchLead: 28.87,
+        hitRadius: 19, maxTargets: 3, seekTarget: true },
+    gongnuche: { kind: 'bolt', speed: 480, arc: false, radius: 5, launchHeight: 50, hitRadius: 42, maxTargets: 4 },
     huopaoche: { kind: 'shell', radius: 6, ...BOW_ARC, hitRadius: 64, seekTarget: true },
     // Arrow towers fire straight from the raised bow toward the target.
-    jiantalou: { kind: 'arrow', speed: 300, arc: false, radius: 3, launchHeight: 68,
+    jiantalou: { kind: 'arrow', speed: 480, arc: false, radius: 3, launchHeight: 68,
         hitRadius: 30, maxTargets: 3 },
     // Fire-lance troops fire straight from the muzzle and still damage enemies around the impact.
-    huotongbing: { kind: 'shell', speed: 300, arc: false, radius: 6, launchX: 60, launchHeight: 52, hitRadius: 64 },
+    huotongbing: { kind: 'shell', speed: 800, arc: false, radius: 6, launchX: 60, launchHeight: 52, hitRadius: 64 },
 };
 export const rangedAttack = (hero: HeroId): RangedAttack | undefined => RANGED[hero];
 export const upwardAttack = (hero: HeroId): boolean => !!RANGED[hero]?.arc;

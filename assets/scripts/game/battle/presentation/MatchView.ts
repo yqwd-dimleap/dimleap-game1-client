@@ -1,6 +1,7 @@
 import { _decorator, Component, Button, Label, Node, isValid, sp, SpriteFrame, Vec3 } from 'cc';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
-import { BattleMatch, createMatchOpponent, MATCH_TIMING } from '../../../model/battle/BattleMatch';
+import { BattleMatch, createMatchOpponent, matchAnimationForBattle, MATCH_TIMING } from '../../../model/battle/BattleMatch';
+import type { BattleKind } from '../../../model/battle/types';
 import { PlayerBadgeView } from './PlayerBadgeView';
 import { AudioService } from '../../../audio/AudioService';
 
@@ -13,10 +14,12 @@ export class MatchView extends Component {
     private backClick?: () => void;
     private backNode?: Node;
     private ui?: ViewNodes;
+    private battleKind: BattleKind = 'normal';
     private search?: { match: BattleMatch; avatars: SpriteFrame[]; badge: PlayerBadgeView; position: Vec3; scale: Vec3; elapsed: number; candidate: number; nextRollAt: number };
     private get nodes(): ViewNodes { return this.ui ?? (this.ui = new ViewNodes(this.node)); }
-    initialize(match: BattleMatch, avatars: SpriteFrame[], back?: () => void): void {
+    initialize(match: BattleMatch, avatars: SpriteFrame[], back?: () => void, battleKind: BattleKind = 'normal'): void {
         this.stopSearch(); this.unbindBack(); this.back = back; this.backNode = this.nodes.path('ErrorBack'); this.backNode.active = false;
+        this.battleKind = battleKind;
         if (back) {
             this.backClick = () => {
                 AudioService.playButton();
@@ -74,9 +77,10 @@ export class MatchView extends Component {
             state.badge.node.setPosition(state.position); state.badge.node.setScale(state.scale);
         }
     }
-    animate(data: sp.SkeletonData): void {
+    animate(data: sp.SkeletonData, battleKind: BattleKind = this.battleKind): void {
         const skeleton = this.nodes.at('match_ani', sp.Skeleton);
-        skeleton.skeletonData = data; skeleton.setAnimation(0, 'pipeizhong', true);
+        skeleton.skeletonData = data;
+        skeleton.setAnimation(0, matchAnimationForBattle(battleKind), true);
     }
     progress(value: number): void { this.nodes.at('Status', Label).string = `正在匹配对手… ${Math.floor(Math.min(1, value) * 100)}%`; }
     fail(error: unknown): void { this.lockOpponent(); this.nodes.at('Status', Label).string = `加载失败，请返回重试：${String(error)}`; this.nodes.path('ErrorBack').active = !!this.back; }

@@ -3,6 +3,8 @@ import { AttackEvent, ProjectileState } from '../../../model/battle/CombatModel'
 import { ProjectileKind, projectilePose, rangedAttack } from '../../../model/battle/CombatTiming';
 import { TroopAssets } from './TroopAssets';
 import { BATTLE_VISUAL_SCALE } from '../../../model/config/BattleVisualScale';
+import { GameTables } from '../../../model/config/GameTables';
+import type { HeroId } from '../../../model/config/PrototypeConfig';
 
 /** Shared atlas, bounded pools, and model-owned flight/landing. No target homing in the view. */
 export class ArrowProjectiles {
@@ -13,7 +15,7 @@ export class ArrowProjectiles {
     private playbackRates = new Map<Node, number>();
     private speed = 1;
     constructor(private root: Node, private prefab: Prefab, private assets: TroopAssets, private poolLimit = 128) { }
-    private acquire(kind: ProjectileKind, art: NonNullable<ReturnType<TroopAssets['projectileArt']>>,
+    private acquire(hero: HeroId, kind: ProjectileKind, art: NonNullable<ReturnType<TroopAssets['projectileArt']>>,
         impact = false, fitDuration?: number): Node {
         const node = this.free.pop() ?? instantiate(this.prefab);
         if (!node.parent) {
@@ -26,7 +28,10 @@ export class ArrowProjectiles {
         const { data, clip } = art;
         if (skeleton.skeletonData !== data) skeleton.skeletonData = data;
         const header = (data.skeletonJson as any).skeleton;
-        const defaultScale = art.native ? BATTLE_VISUAL_SCALE.combatTroop : impact ? .6 : (kind === 'arrow' ? 14 : kind === 'bolt' ? 18 : 22) / header.height;
+        const combatScale = GameTables.ready
+            ? GameTables.current.hero(hero).hero_scale
+            : BATTLE_VISUAL_SCALE.combatTroop;
+        const defaultScale = art.native ? combatScale : impact ? .6 : (kind === 'arrow' ? 14 : kind === 'bolt' ? 18 : 22) / header.height;
         const scale = (impact ? (art.impactScale ?? art.scale ?? defaultScale) : (art.scale ?? defaultScale))
             * (art.scaleMultiplier ?? 1);
         visual.setScale(scale, scale, 1);
@@ -56,7 +61,7 @@ export class ArrowProjectiles {
             if (event.phase !== 'impact' || !kind || this.impacts.length >= 64) continue;
             const art = this.assets.projectileArt(event.hero, kind, true);
             if (!art) continue;
-            const node = this.acquire(kind, art, true, event.attackDuration); node.setPosition(event.to.x, event.to.y);
+            const node = this.acquire(event.hero, kind, art, true, event.attackDuration); node.setPosition(event.to.x, event.to.y);
             const duration = art.data.getRuntimeData()?.findAnimation(art.clip)?.duration ?? (kind === 'bolt' ? .8 : .4);
             this.impacts.push({ node, until: elapsed + duration });
         }
@@ -75,7 +80,7 @@ export class ArrowProjectiles {
             const art = this.assets.projectileArt(projectile.hero, projectile.kind, false, projectile.facingX);
             if (!art) continue;
             let node = this.active.get(projectile.id);
-            if (!node) { node = this.acquire(projectile.kind, art); this.active.set(projectile.id, node); }
+            if (!node) { node = this.acquire(projectile.hero, projectile.kind, art); this.active.set(projectile.id, node); }
             const pose = projectilePose(projectile);
             node.setPosition(pose.x, pose.y);
             // Arrow and shell clips point up (+Y); the flight tangent is measured from +X.

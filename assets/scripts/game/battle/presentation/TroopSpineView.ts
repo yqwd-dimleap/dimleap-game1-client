@@ -4,6 +4,7 @@ import { rangedAttack } from '../../../model/battle/CombatTiming';
 import { TroopAssets } from './TroopAssets';
 import { BATTLE_FEEDBACK, DEFAULT_HIT_OPACITY } from './BattleFeedbackSettings';
 import { BATTLE_VISUAL_SCALE } from '../../../model/config/BattleVisualScale';
+import { GameTables } from '../../../model/config/GameTables';
 const { ccclass } = _decorator;
 
 const HIT_FADE_SECONDS = .7;
@@ -40,7 +41,11 @@ export class TroopSpineView extends Component {
         this.displayRole = role; this.applyDisplayScale();
     }
     applyDisplayScale(): void {
-        const scale = this.displayRole === 'token' ? BATTLE_VISUAL_SCALE.tokenTroop : BATTLE_VISUAL_SCALE.combatTroop;
+        const scale = this.displayRole === 'token'
+            ? BATTLE_VISUAL_SCALE.tokenTroop
+            : this.hero && GameTables.ready
+                ? GameTables.current.hero(this.hero).hero_scale
+                : BATTLE_VISUAL_SCALE.combatTroop;
         this.node.setScale(scale * this.arrivalScale, scale * this.arrivalScale, 1);
     }
     setupTopY(): number {
@@ -66,6 +71,7 @@ export class TroopSpineView extends Component {
     configure(hero: HeroId, assets: TroopAssets, initial: 'idle' | 'walk' = 'idle', facingX = 1,
         cached = false, batch = true, reset = false): void {
         const same = this.hero === hero;
+        this.hero = hero;
         // Apply before the early return too; never derive size from pose/weapon bounds.
         this.applyDisplayScale();
         if (same && this.cached === cached && this.batched === batch && !reset && !this.dying) return;
@@ -73,7 +79,6 @@ export class TroopSpineView extends Component {
         this.resetHitOpacity();
         this.dying = false; this.assets = assets;
         this.cached = cached; this.batched = batch;
-        this.hero = hero;
         this.direction = 1;
         this.team = undefined;
         this.skeleton = this.getComponent(sp.Skeleton)!;

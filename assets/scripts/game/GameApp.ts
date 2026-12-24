@@ -11,10 +11,11 @@ import { AppConfig, parseConfig, resolveApiBaseUrl } from '../core/Config';
 import { EventBus } from '../core/EventBus';
 import { Res } from '../core/Res';
 import { PlayerSave, Save } from '../core/Save';
-import { Api } from '../net/Api';
+import { Api, ApiError } from '../net/Api';
 import { CloudClient } from '../net/CloudClient';
 import type {
-    CloudBattleResult, CloudBattleStart, CloudBootstrap, CloudHeroMutation, CloudLeaderboard, CloudMeritClaim,
+    CloudBattleResult, CloudBattleRewardItem, CloudBattleStart, CloudBootstrap, CloudHeroMutation, CloudLeaderboard, CloudMeritClaim,
+    CloudPeakState,
     CloudSidebarClaim, CloudSidebarState, CloudTutorialState, CloudWheelDraw, CloudWheelDrawMode, CloudWheelState,
 } from '../net/CloudTypes';
 import { createPlatform } from '../sdk/PlatformFactory';
@@ -28,6 +29,7 @@ import { SeasonStore } from '../model/season/SeasonStore';
 import { PlayerProfile, validatePlayerProfile } from '../model/player/PlayerProfile';
 import { parsePlayerNickname } from '../model/player/PlayerNickname';
 import { HERO_IDS, HeroId, isDeployableHero } from '../model/config/PrototypeConfig';
+import type { BattleKind } from '../model/battle/types';
 import { TutorialStateStore } from '../core/TutorialState';
 import { DEBUG } from 'cc/env';
 import { AudioService } from '../audio/AudioService';
@@ -37,6 +39,7 @@ export interface AppEvents {
     'match:finished': { winner: 0 | 1 };
     'settings:changed': PlayerSave;
     'profile:changed': Readonly<PlayerProfile>;
+    'peak:changed': Readonly<CloudPeakState>;
 }
 export interface FinishMatchResult {
     ok: boolean;
@@ -44,6 +47,8 @@ export interface FinishMatchResult {
     coins: number;
     starsDelta: number;
     merit: number;
+    mode?: BattleKind;
+    items?: readonly CloudBattleRewardItem[];
 }
 
 const LEGACY_KEYS = [
@@ -70,12 +75,17 @@ export class GameApp {
     profile!: Readonly<PlayerProfile>;
     battleMatch?: BattleMatch;
     battleStart?: CloudBattleStart;
+    private battleKind: BattleKind = 'normal';
     config!: AppConfig;
     res!: Res;
     api!: Api;
     cloud!: CloudClient;
     private claimedMilestoneIds: string[] = [];
     private currentSeasonId = '';
+    private peakState: Readonly<CloudPeakState> = Object.freeze({
+        date: '', steps: 3, progress: 1, available: true, nextResetAt: '',
+    });
+    private peakGeneration = 0;
     private sessionReady = false;
     private tutorialBattle = false;
     private pending?: Promise<void>;
@@ -206,6 +216,16 @@ export class GameApp {
         this.applyBootstrap(state);
     }
 
+    get peakDaily(): Readonly<CloudPeakState> { return this.peakState; }
+
+    async refreshPeakState(): Promise<Readonly<CloudPeakState>> {
+        const generation = ++this.peakGeneration;
+        const state = await this.cloud.request<CloudPeakState>('/player/peak');
+        if (generation !== this.peakGeneration) return this.peakState;
+        this.applyPeakState(state);
+        return this.peakState;
+    }
+
     async loadSidebarState(): Promise<CloudSidebarState> {
         return this.cloud.request<CloudSidebarState>('/sidebar/state');
     }
@@ -310,16 +330,24 @@ export class GameApp {
         }
     }
 
-    async startBattle(): Promise<CloudBattleStart> {
-        if (this.battleStart) return this.battleStart;
+    get currentBattleKind(): BattleKind { return this.tutorialBattle ? 'normal' : this.battleKind; }
+    get isPeakBattle(): boolean { return this.currentBattleKind === 'peak'; }
+
+    async startBattle(kind: BattleKind = 'normal'): Promise<CloudBattleStart> {
+        if (this.battleStart && this.battleKind === kind) return this.battleStart;
+        this.battleStart = undefined;
+        this.battleMatch = undefined;
+        this.battleKind = kind;
         try {
             this.battleStart = await this.cloud.request<CloudBattleStart>('/battles/start', {
                 method: 'POST',
-                body: { configVersion: this.configVersion },
+                body: { configVersion: this.configVersion, ...(kind === 'peak' ? { mode: 'peak' } : {}) },
             });
+            this.applyPeakState(this.battleStart.peak);
             this.syncDebugState();
             return this.battleStart;
         } catch (error) {
+            if (error instanceof ApiError) throw error;
             throw new Error(`匹配服务暂不可用：${String(error)}`);
         }
     }
@@ -332,15 +360,17 @@ export class GameApp {
         const lineup = this.heroes.snapshot().lineup.filter((id): id is HeroId => !!id);
         const difficultyId = this.battleStart?.difficulty?.difficultyId;
         const ai = difficultyId === undefined ? undefined : GameTables.current.ai[difficultyId];
-        const enemyPool = ai ? GameTables.current.heroPool(ai) : [];
-        const ids = new Set<HeroId>([...lineup, ...enemyPool]);
+        const enemyPools = ai ? GameTables.current.heroPools(ai, this.currentBattleKind) : [];
+        const ids = new Set<HeroId>(lineup);
+        for (const pool of enemyPools) for (const hero of pool) ids.add(hero);
         if (!ids.size) STARTER_LINEUP.forEach(id => ids.add(id));
         return Array.from(ids);
     }
 
     async startTutorialBattle(): Promise<CloudBattleStart> {
         this.tutorialBattle = true;
-        const battle = await this.startBattle();
+        this.battleKind = 'normal';
+        const battle = await this.startBattle('normal');
         this.battleStart = { ...battle, map: { ...battle.map, mapId: 'map_1_1' } };
         return this.battleStart;
     }
@@ -365,6 +395,7 @@ export class GameApp {
 
     abandonBattle(): void {
         this.tutorialBattle = false;
+        this.battleKind = 'normal';
         this.battleStart = undefined;
         this.battleMatch = undefined;
         this.syncDebugState();
@@ -378,7 +409,10 @@ export class GameApp {
             try {
                 const result = await this.cloud.request<CloudBattleResult>('/battles/finish', {
                     method: 'POST',
-                    body: { ticket: battle.ticket, result: winner === 0 ? 'win' : 'loss' },
+                    body: {
+                        ticket: battle.ticket, result: winner === 0 ? 'win' : 'loss',
+                        ...(this.currentBattleKind === 'peak' ? { mode: 'peak' } : {}),
+                    },
                 });
                 const settled = this.applyBattleResult(result, winner,
                     result.duplicate ? '奖励已确认' : '结算成功');
@@ -399,7 +433,7 @@ export class GameApp {
         try {
             const result = await this.cloud.request<CloudBattleResult>('/battles/double', {
                 method: 'POST',
-                body: { ticket },
+                body: { ticket, ...(this.currentBattleKind === 'peak' ? { mode: 'peak' } : {}) },
             });
             return this.applyBattleResult(result, result.reward.result === 'win' ? 0 : 1,
                 result.duplicate ? '双倍奖励已确认' : '双倍奖励领取成功');
@@ -416,10 +450,16 @@ export class GameApp {
             merit: result.player.merit,
         };
         this.profile = this.buildProfile();
-        this.heroes.applyCloud({
-            ...this.heroes.snapshot(),
-            coins: result.player.coins,
-        });
+        const profile = this.heroes.snapshot();
+        profile.coins = result.player.coins;
+        if (result.heroes) {
+            for (const id of HERO_IDS) {
+                const progress = result.heroes[id];
+                if (progress) profile.heroes[id] = { ...progress };
+            }
+        }
+        this.applyPeakState(result.peak);
+        this.heroes.applyCloud(profile);
         this.save.write(this.player);
         this.seasons.invalidate();
         this.events.emit('match:finished', { winner });
@@ -430,6 +470,8 @@ export class GameApp {
             coins: result.reward.coins,
             starsDelta: result.reward.starsDelta,
             merit: result.reward.merit,
+            mode: result.reward.mode ?? this.currentBattleKind,
+            items: result.reward.items ?? [],
         };
     }
 
@@ -468,6 +510,7 @@ export class GameApp {
 
     private applyBootstrap(state: CloudBootstrap): void {
         const { player, heroes, season } = state;
+        this.applyPeakState(state.peak);
         validatePlayerProfile({
             playerId: player.playerId,
             nickname: player.nickname,
@@ -511,6 +554,24 @@ export class GameApp {
         this.save.write(this.player);
         this.events.emit('profile:changed', this.profile);
         this.syncDebugState();
+    }
+
+    private applyPeakState(state: CloudPeakState | undefined): void {
+        if (!state || !Number.isFinite(state.steps)) return;
+        this.peakGeneration++;
+        const steps = Math.max(0, Math.min(3, Math.floor(state.steps)));
+        const progress = Number.isFinite(state.progress)
+            ? Math.max(0, Math.min(1, state.progress))
+            : steps / 3;
+        const next: Readonly<CloudPeakState> = Object.freeze({
+            date: typeof state.date === 'string' ? state.date : '',
+            steps,
+            progress,
+            available: state.available === true || steps >= 3,
+            nextResetAt: typeof state.nextResetAt === 'string' ? state.nextResetAt : '',
+        });
+        this.peakState = next;
+        this.events.emit('peak:changed', next);
     }
 
     private validateLineup(lineup: readonly (string | null)[], heroes: CloudBootstrap['heroes']): (HeroId | null)[] {

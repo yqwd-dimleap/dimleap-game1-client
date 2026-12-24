@@ -157,8 +157,8 @@ export class DeploymentController {
                 this.cannotTurn();
                 return;
             }
-            // Red plays one uniformly random hero from the configured affordable pool.
-            const hand = [available[Math.floor(Math.random() * available.length)]];
+            // Red follows the current round's configured hero pool strictly in order.
+            const hand = [available[0]];
             this.state.enemyHand = hand;
             const plan = this.ports.botPlan(hand, this.state.budget.used[this.state.turn]);
             this.state.selected = plan.hero;
@@ -207,6 +207,7 @@ export class DeploymentController {
         this.state.cardSelectionPointBonus = Math.floor(this.state.budget.maximum[0] / 2);
         this.state.turnRemaining = TURN_DURATION_SECONDS;
         this.state.draftCandidates = this.drawCandidates();
+        this.state.draftPickedCandidates = [];
         this.state.phase = 'card-selection';
         this.ports.frame('overview');
         this.ports.label('status', '每局选牌 · 从随机出现的三名英雄中选择本局出战卡牌');
@@ -215,7 +216,7 @@ export class DeploymentController {
     }
     selectCardCandidate(hero: HeroId): void {
         if (this.state.phase !== 'card-selection' || this.ports.blocked() || this.state.cardSelectionAdPending) return;
-        if (!this.state.draftCandidates.includes(hero) || this.state.draftCards.includes(hero)) return;
+        if (!this.state.draftCandidates.includes(hero) || this.state.draftPickedCandidates.includes(hero)) return;
         if (HEROES[hero].cost > this.state.budget.remaining[0]) {
             this.ports.toast('您的粮草不足！');
             return;
@@ -227,19 +228,22 @@ export class DeploymentController {
         }
         if (this.state.budget.select(0, hero)) {
             this.state.draftCards[slot] = hero;
+            this.state.draftPickedCandidates.push(hero);
             this.ports.refreshHud();
         }
     }
     rerollCardCandidates(): void {
         if (this.state.phase !== 'card-selection') return;
         this.state.draftCandidates = this.drawCandidates();
+        this.state.draftPickedCandidates = [];
         this.ports.refreshHud();
     }
     useFreeCardReroll(): boolean {
         if (this.state.phase !== 'card-selection' || this.state.cardSelectionAdPending ||
-            this.state.cardSelectionFreeRerollUsed) return false;
-        this.state.cardSelectionFreeRerollUsed = true;
+            this.state.cardSelectionFreeRerollsRemaining <= 0) return false;
+        this.state.cardSelectionFreeRerollsRemaining--;
         this.state.draftCandidates = this.drawCandidates();
+        this.state.draftPickedCandidates = [];
         this.ports.refreshHud();
         return true;
     }
@@ -249,7 +253,8 @@ export class DeploymentController {
         this.ports.refreshHud();
     }
     unlockCardSelectionSlot(index: number): boolean {
-        if (this.state.phase !== 'card-selection' || index < 2 || index >= 6 || this.state.draftCardUnlocks[index]) return false;
+        if (this.state.phase !== 'card-selection' || index < 0 || index >= this.state.draftCardUnlocks.length ||
+            this.state.draftCardUnlocks[index]) return false;
         this.state.draftCardUnlocks[index] = true;
         this.ports.refreshHud();
         return true;
@@ -303,6 +308,10 @@ export class DeploymentController {
         if (this.state.mode !== 'battle') {
             return this.state.budget.lineups[0].filter((h): h is HeroId => !!h);
         }
+        if (this.state.turn === 1) {
+            const hero = this.redSequence()[this.state.redPlayIndex];
+            return hero ? [hero] : [];
+        }
         if (this.playerDraftCostsPaid()) return this.state.hand.slice();
         return this.state.budget.available(this.state.turn);
     }
@@ -315,15 +324,21 @@ export class DeploymentController {
         this.ports.label('guide', '按住弹弓中的文字 Token，向后拖拽并松手发射'); this.ports.refreshHud();
     }
     private drawCandidates(): HeroId[] {
-        const selected = new Set(this.state.draftCards.filter((hero): hero is HeroId => !!hero));
         const available = this.state.budget.lineups[0]
-            .filter((hero): hero is HeroId => !!hero && !selected.has(hero));
+            .filter((hero): hero is HeroId => !!hero);
         if (!available.length) return [];
-        return drawBattleHand(available);
+        const candidates = drawBattleHand(available);
+        while (candidates.length < 3) {
+            candidates.push(available[Math.floor(Math.random() * available.length)]);
+        }
+        return candidates;
     }
     private playerDraftCostsPaid(): boolean {
         return this.state.mode === 'battle' && this.state.turn === 0 &&
             this.state.blueDraftCostsCommitted;
+    }
+    private redSequence(): HeroId[] {
+        return this.state.budget.lineups[1].filter((hero): hero is HeroId => !!hero);
     }
     private nextPlayableTeam(): Team | null {
         if (this.state.mode !== 'battle') return this.state.budget.next(this.state.turn);
@@ -335,7 +350,7 @@ export class DeploymentController {
     private canPlayBattleTurn(team: Team): boolean {
         return team === 0
             ? this.state.hand.length > 0
-            : this.state.budget.available(1).length > 0;
+            : !!this.redSequence()[this.state.redPlayIndex];
     }
     endDeployment(): void {
         this.state.phase = 'transition'; this.state.timer = 0;
@@ -344,9 +359,17 @@ export class DeploymentController {
     fire(shot: Shot): void {
         if (!this.state.pending) return;
         const token = this.state.pending; this.state.pending = null;
-        // Blue pays when a card enters the per-round draft. Red commits when it
-        // launches, preserving the AI's existing action-point budget semantics.
-        if (this.state.mode === 'battle' && !this.playerDraftCostsPaid() &&
+        // Blue pays when a card enters the per-round draft. Red consumes the next
+        // current round's hero pool entry in order and does not use an action-point budget.
+        if (this.state.mode === 'battle' && this.state.turn === 1) {
+            const expected = this.redSequence()[this.state.redPlayIndex];
+            if (expected !== token.hero) {
+                this.state.pending = token;
+                throw new Error(`Red must play hero ${expected ?? 'none'} before ${token.hero}`);
+            }
+            this.state.budget.used[1].push(token.hero);
+            this.state.redPlayIndex++;
+        } else if (this.state.mode === 'battle' && !this.playerDraftCostsPaid() &&
             !this.state.budget.select(this.state.turn, token.hero)) {
             this.state.pending = token;
             throw new Error(`Cannot spend action points for launched hero: ${token.hero}`);

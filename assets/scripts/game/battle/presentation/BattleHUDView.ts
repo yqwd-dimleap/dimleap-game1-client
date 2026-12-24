@@ -7,10 +7,15 @@ import {
     Node,
     ProgressBar,
     sp,
+    Tween,
+    tween,
+    UIOpacity,
+    Vec3,
 } from 'cc';
 import { GM_VISIBLE } from '../../../core/Gm';
 import { ViewNodes } from '../../../ui/binding/ViewNodes';
 import type { BattleMatch } from '../../../model/battle/BattleMatch';
+import { visibleRoundIconSlots } from '../../../model/battle/BattleSeries';
 import type { Team } from '../../../model/battle/types';
 type TurnSpineSkin = 'duishou' | 'wode';
 const BANNER_HOLD_SECONDS = .5;
@@ -19,6 +24,7 @@ export class BattleHUDView extends Component {
     private ui?: ViewNodes;
     private turnKey = '';
     private roundTurnBanner?: sp.Skeleton;
+    private roundTurnLegacy?: Node;
     private turnBanner?: sp.Skeleton;
     private turnSpineSkin: TurnSpineSkin | '' = '';
     private sequenceRequest = 0;
@@ -38,10 +44,13 @@ export class BattleHUDView extends Component {
     private redCdBar?: ProgressBar;
     private blueCdLabel?: Label;
     private redCdLabel?: Label;
+    private maxLives = 2;
     get introReady(): boolean { return !this.introRunning; }
     private get nodes(): ViewNodes { return this.ui ?? (this.ui = new ViewNodes(this.node)); }
-    initialize(match: BattleMatch, onPause: () => void, forceWinner?: (winner: Team) => void, allowPause = true): void {
+    initialize(match: BattleMatch, onPause: () => void, forceWinner?: (winner: Team) => void,
+        allowPause = true, maxLives = 2): void {
         this.dispose(); this.onPause = onPause;
+        this.maxLives = Math.max(2, Math.min(3, Math.floor(maxLives)));
         this.forceWinner = forceWinner;
         this.pauseNode = this.node.getChildByPath('battle_info/blue_cd_node/btn_pause')
             ?? this.node.getChildByPath('battle_info/btn_pause')
@@ -54,6 +63,7 @@ export class BattleHUDView extends Component {
         if (allowPause) this.pauseNode.on(Button.EventType.CLICK, onPause);
         this.roundTurnBanner = this.nodes.at('round_1_ani', sp.Skeleton);
         this.turnBanner = this.nodes.at('round_2_ani', sp.Skeleton);
+        this.roundTurnLegacy = this.node.getChildByName('round_turn_bg') ?? undefined;
         this.roundTurnBanner.node.active = false;
         this.turnBanner.node.active = false;
         this.hideLegacyBanners();
@@ -78,7 +88,7 @@ export class BattleHUDView extends Component {
             this.redWinNode.on(Button.EventType.CLICK, this.chooseRedWin);
             this.blueWinNode.on(Button.EventType.CLICK, this.chooseBlueWin);
         }
-        this.setSeriesLives([2, 2]);
+        this.setSeriesLives([this.maxLives, this.maxLives]);
     }
     showRound(round: number, team: Team, deploying = true): void {
         const request = ++this.sequenceRequest;
@@ -132,7 +142,10 @@ export class BattleHUDView extends Component {
         this.introRunning = false;
         this.pendingTurn = undefined;
         this.hideCountdown();
-        if (immediate) this.stopSpine(this.roundTurnBanner);
+        if (immediate) {
+            this.stopSpine(this.roundTurnBanner);
+            this.stopLegacyRoundTurn();
+        }
         else this.hideRoundTurnSpine();
     }
     status(text: string): void {
@@ -140,8 +153,14 @@ export class BattleHUDView extends Component {
         if (label) label.string = /失败|返回主界面/.test(text) ? text : '';
     }
     setSeriesLives(lives: readonly [number, number]): void {
-        for (const team of [0, 1] as const) for (const i of [1, 2])
-            this.nodes.path(`battle_info/${team === 0 ? 'Blue' : 'Red'}PlayerRound/round_${i}`).active = lives[team] >= i;
+        this.maxLives = Math.max(2, Math.min(3, Math.max(this.maxLives, lives[0], lives[1])));
+        for (const team of [0, 1] as const) {
+            const root = `battle_info/${team === 0 ? 'Blue' : 'Red'}PlayerRound`;
+            const visible = new Set(visibleRoundIconSlots(this.maxLives, lives[team]));
+            for (const index of [0, 1, 2]) {
+                this.nodes.path(`${root}/round_${index}`).active = visible.has(index);
+            }
+        }
     }
     dispose(): void {
         this.sequenceRequest++; this.turnRequest++;
@@ -149,6 +168,8 @@ export class BattleHUDView extends Component {
         this.stopSpine(this.roundTurnBanner);
         this.stopSpine(this.turnBanner);
         this.roundTurnBanner = undefined; this.turnBanner = undefined; this.turnSpineSkin = '';
+        this.stopLegacyRoundTurn();
+        this.roundTurnLegacy = undefined;
         if (this.onPause && isValid(this.pauseNode, true)) this.pauseNode!.off(Button.EventType.CLICK, this.onPause);
         if (isValid(this.redWinNode, true)) this.redWinNode!.off(Button.EventType.CLICK, this.chooseRedWin);
         if (isValid(this.blueWinNode, true)) this.blueWinNode!.off(Button.EventType.CLICK, this.chooseBlueWin);
@@ -157,15 +178,39 @@ export class BattleHUDView extends Component {
         this.blueCd = this.redCd = undefined;
         this.blueCdBar = this.redCdBar = undefined;
         this.blueCdLabel = this.redCdLabel = undefined;
+        this.maxLives = 2;
     }
     onDestroy(): void { this.dispose(); }
 
     private playRoundTurnSpine(round: number, onComplete: () => void): void {
-        const value = Math.max(1, Math.min(3, Math.floor(round)));
+        const value = Math.max(1, Math.min(5, Math.floor(round)));
+        if (value >= 4 && this.roundTurnLegacy) {
+            this.playLegacyRoundTurn(value, onComplete);
+            return;
+        }
+        this.stopLegacyRoundTurn();
+        this.stopSpine(this.roundTurnBanner);
         this.playSpine(this.roundTurnBanner, 'born', String(value), onComplete);
     }
 
     private hideRoundTurnSpine(onComplete?: () => void): void {
+        const legacy = this.roundTurnLegacy;
+        if (legacy?.active) {
+            const opacity = legacy.getComponent(UIOpacity);
+            Tween.stopAllByTarget(legacy);
+            if (!opacity) {
+                legacy.active = false;
+                onComplete?.();
+                return;
+            }
+            Tween.stopAllByTarget(opacity);
+            tween(opacity).to(.15, { opacity: 0 }).call(() => {
+                if (isValid(legacy, true)) legacy.active = false;
+                opacity.opacity = 255;
+                if (isValid(this, true)) onComplete?.();
+            }).start();
+            return;
+        }
         const skeleton = this.roundTurnBanner;
         const owner = skeleton && isValid(skeleton, true) ? skeleton.node : null;
         if (!skeleton || !owner?.active || !skeleton.findAnimation('out')) {
@@ -177,6 +222,50 @@ export class BattleHUDView extends Component {
             if (skeleton && isValid(skeleton, true) && skeleton.node) skeleton.node.active = false;
             onComplete?.();
         });
+    }
+
+    private playLegacyRoundTurn(value: number, onComplete: () => void): void {
+        const root = this.roundTurnLegacy;
+        if (!root) {
+            this.stopSpine(this.roundTurnBanner);
+            this.playSpine(this.roundTurnBanner, 'born', String(Math.min(4, value)), onComplete);
+            return;
+        }
+        this.stopSpine(this.roundTurnBanner);
+        Tween.stopAllByTarget(root);
+        const opacity = root.getComponent(UIOpacity) ?? root.addComponent(UIOpacity);
+        Tween.stopAllByTarget(opacity);
+        root.active = true;
+        root.setScale(.86, .86, 1);
+        opacity.opacity = 0;
+        this.setLegacyRoundTurnNodes(root, value);
+        tween(root).to(.18, { scale: new Vec3(1, 1, 1) }, { easing: 'quadOut' }).start();
+        tween(opacity).to(.18, { opacity: 255 }).call(() => {
+            if (isValid(this, true)) onComplete();
+        }).start();
+    }
+
+    private setLegacyRoundTurnNodes(root: Node, value: number): void {
+        const title = root.getChildByName('round_turn_title');
+        if (title) title.active = true;
+        for (const index of [1, 2, 3, 4, 5]) {
+            const node = root.getChildByName(`round_turn_${index}`);
+            if (!node) throw new Error(`BattleHUD round_turn_bg missing round_turn_${index}`);
+            node.active = index === value;
+        }
+    }
+
+    private stopLegacyRoundTurn(): void {
+        const root = this.roundTurnLegacy;
+        if (!root || !isValid(root, true)) return;
+        Tween.stopAllByTarget(root);
+        const opacity = root.getComponent(UIOpacity);
+        if (opacity) {
+            Tween.stopAllByTarget(opacity);
+            opacity.opacity = 255;
+        }
+        root.setScale(1, 1, 1);
+        root.active = false;
     }
 
     private playTurnSpine(skin: TurnSpineSkin, sequence = 0): void {

@@ -35,7 +35,10 @@ import { shotFromDrag, guidePath, Shot, clampedPull, canEnterArena, shotWaitLimi
 import { ThrowInput } from './deployment/ThrowInput';
 import { planBotShot } from './ai/BotDeployer';
 import { CombatModel, AttackEvent } from '../../model/battle/CombatModel';
-import { BattleSeries, livesBeforeRound, ROUND_SETTLEMENT_DELAY } from '../../model/battle/BattleSeries';
+import {
+    BattleSeries, defaultDraftSlotUnlocks, defaultFreeDraftRerolls, livesBeforeRound, ROUND_SETTLEMENT_DELAY,
+    seriesWinsRequired,
+} from '../../model/battle/BattleSeries';
 import { UnitView } from './presentation/UnitView';
 import { BattleCamera } from './camera/BattleCamera';
 import { SlingshotView } from './presentation/SlingshotView';
@@ -50,6 +53,7 @@ import { BattleTuningStore, currentTuning } from '../../model/battle/BattleTunin
 import { DeploymentBudget } from '../../model/battle/DeploymentBudget';
 import { STARTER_LINEUP } from '../../model/hero/HeroProgress';
 import { BattleHandPanel, type DraftRewardKind } from './presentation/BattleHandPanel';
+import { redHeroRevealCount } from './presentation/HeroDeckView';
 import type { BattleCardFrames } from './presentation/BattleCardView';
 import { BattleMapView } from './presentation/BattleMapView';
 import { TroopAssets } from './presentation/TroopAssets';
@@ -99,8 +103,8 @@ export class MatchController extends Component {
         },
         prepareTurn: () => this.prepareTurn(), snapshot: () => this.getSnapshot(),
         shotSettled: () => { },
-        turnCountdown: (team, remaining, total) => this.hud.countdown(team, remaining, total),
-        hideTurnCountdown: () => this.hud.hideCountdown(),
+        turnCountdown: (team, remaining, total) => this.updateTurnCountdown(team, remaining, total),
+        hideTurnCountdown: () => this.hideTurnCountdown(),
         onPlayerTimeout: () => this.handlePlayerTimeout(),
     });
     private static tuningStore?: BattleTuningStore;
@@ -125,6 +129,7 @@ export class MatchController extends Component {
     private deploymentFx?: DeploymentEffects;
     private throwInput?: ThrowInput;
     private camera?: BattleCamera;
+    private redDeckCameraBaseHeight = 1;
 
     private views = new Map<number, UnitView>();
     private depthScratch: UnitView[] = [];
@@ -138,6 +143,7 @@ export class MatchController extends Component {
     private battleDifficulty?: Readonly<AIRuntime>;
     private levels: Partial<Record<HeroId, number>> = {};
     private hand?: BattleHandPanel;
+    private redHeroOrder: HeroId[] = [];
 
     private serial = 0;
     private collisions = 0;
@@ -208,6 +214,7 @@ export class MatchController extends Component {
             this.mapView = this.board.getComponent(BattleMapView) ?? undefined;
             if (!this.mapView) throw new Error('BattleMapView missing on BoardRoot');
             this.camera = new BattleCamera(this.world.camera);
+            this.redDeckCameraBaseHeight = Math.max(1, this.world.camera.orthoHeight);
             this.hudCamera = this.node.parent!.getComponent(Canvas)!.cameraComponent!;
             this.hudClearFlags = this.hudCamera.clearFlags; this.hudVisibility = this.hudCamera.visibility;
             this.hudCamera.clearFlags = Camera.ClearFlag.DEPTH_ONLY; this.hudCamera.visibility = 1 << 25;
@@ -224,6 +231,8 @@ export class MatchController extends Component {
             await app.initialize();
             if (!isValid(this, true) || this.leaving) return;
             const tutorialBattle = app.isTutorialBattle;
+            const battleKind = app.currentBattleKind;
+            const seriesMaxLives = seriesWinsRequired(battleKind);
             this.matchStage = 'matching';
             const resources = this.resources = SceneFlow.instance.resourcesFor('battle');
             await this.loadTutorialGuide(resources);
@@ -239,11 +248,22 @@ export class MatchController extends Component {
             const difficulty = cloudBattle.difficulty;
             if (!difficulty) throw new Error('服务端对局难度缺失');
             const actionConfig = GameTables.current.ai[difficulty.difficultyId];
-            const playerActionPoints = actionConfig?.action_point ?? difficulty.actionPoint ?? RULES.actionPoints;
-            const aiActionPoints = actionConfig?.ai_action_point ?? playerActionPoints;
+            const actionPointField = battleKind === 'peak' ? 'challenge_action_point' : 'action_point';
+            const playerActionPoints = actionConfig?.[actionPointField]
+                ?? (battleKind === 'peak' ? difficulty.challengeActionPoint : difficulty.actionPoint)
+                ?? RULES.actionPoints;
+            const normalPools = (difficulty.heroPools ?? []).map(pool => pool.join('|'));
+            const challengePools = (difficulty.challengeHeroPools ?? []).map(pool => pool.join('|'));
             this.battleDifficulty = Object.freeze({
                 enemy_hero_level: difficulty.enemyHeroLevel,
-                hero_pool: difficulty.heroPool.join('|'),
+                hero_pool_1: normalPools[0] ?? actionConfig?.hero_pool_1 ?? '',
+                hero_pool_2: normalPools[1] ?? actionConfig?.hero_pool_2 ?? '',
+                hero_pool_3: normalPools[2] ?? actionConfig?.hero_pool_3 ?? '',
+                challenge_hero_pool_1: challengePools[0] ?? actionConfig?.challenge_hero_pool_1 ?? '',
+                challenge_hero_pool_2: challengePools[1] ?? actionConfig?.challenge_hero_pool_2 ?? '',
+                challenge_hero_pool_3: challengePools[2] ?? actionConfig?.challenge_hero_pool_3 ?? '',
+                challenge_hero_pool_4: challengePools[3] ?? actionConfig?.challenge_hero_pool_4 ?? '',
+                challenge_hero_pool_5: challengePools[4] ?? actionConfig?.challenge_hero_pool_5 ?? '',
                 aim_error_deg: difficulty.aimErrorDeg,
                 power_error_ratio: difficulty.powerErrorRatio,
                 zone_base: difficulty.zoneBase,
@@ -251,7 +271,6 @@ export class MatchController extends Component {
                 contest_zone_bonus: difficulty.contestZoneBonus,
                 displace_enemy_weight: difficulty.displaceEnemyWeight,
                 action_point: playerActionPoints,
-                ai_action_point: aiActionPoints,
             });
             const match = app.battleMatch ?? (app.battleMatch = createBattleMatch(Math.random, Date.now(), app.profile));
             if (tutorialBattle) match.red = { nickname: '新手训练师', avatar: 2 };
@@ -296,22 +315,28 @@ export class MatchController extends Component {
             this.setUILayer(matchNode); this.node.addChild(matchNode);
             this.matching = matchNode.getComponent(MatchView)!;
             if (!this.matching) throw new Error('MatchView requires MatchView component');
-            this.matching.initialize(match, this.avatars as SpriteFrame[], () => { void this.returnHome(); });
+            this.matching.initialize(match, this.avatars as SpriteFrame[], () => { void this.returnHome(); }, battleKind);
             void MatchOverlayHandoff.dismissAfterSceneRender();
             game.emit(BATTLE_READY_EVENT, true);
             // Defer battle input until both real assets and the transition animation are ready.
-            void matchAnimation.then(data => { if (isValid(this.matching, true)) this.matching!.animate(data); }).catch(() => { });
-            let handPrefab: Prefab, cardPrefab: Prefab, heroBasePrefab: Prefab, vsPrefab: Prefab, arrowPrefab: Prefab;
-            let pausePrefab: Prefab, roundSettlementPrefab: Prefab, settlementPrefab: Prefab;
+            void matchAnimation.then(data => {
+                if (isValid(this.matching, true)) this.matching!.animate(data, battleKind);
+            }).catch(() => { });
+            let handPrefab: Prefab, cardPrefab: Prefab, heroBasePrefab: Prefab, heroRedBasePrefab: Prefab;
+            let vsPrefab: Prefab, arrowPrefab: Prefab;
+            let pausePrefab: Prefab, roundSettlementPrefab: Prefab, settlementPrefab: Prefab, rewardCardPrefab: Prefab;
             let blueLine: SpriteFrame, redLine: SpriteFrame;
             let settlementData: sp.SkeletonData, victoryArt: SpriteFrame, failureArt: SpriteFrame;
-            [this.tokenPrefab, this.unitPrefab, handPrefab, cardPrefab, heroBasePrefab, vsPrefab, arrowPrefab, blueLine, redLine,
-                pausePrefab, roundSettlementPrefab, settlementPrefab, settlementData, victoryArt, failureArt] = await Promise.all([
+            [this.tokenPrefab, this.unitPrefab, handPrefab, cardPrefab, heroBasePrefab, heroRedBasePrefab,
+                vsPrefab, arrowPrefab, blueLine, redLine,
+                pausePrefab, roundSettlementPrefab, settlementPrefab, rewardCardPrefab,
+                settlementData, victoryArt, failureArt] = await Promise.all([
                     resources.load(BUNDLES.battleRuntime, 'prefabs/HeroToken', Prefab, undefined, 'critical'),
                     resources.load(BUNDLES.battleRuntime, 'prefabs/Unit', Prefab, undefined, 'critical'),
                     resources.load(BUNDLES.battleRuntime, 'prefabs/BattleHand', Prefab, undefined, 'normal'),
                     resources.load(BUNDLES.battleRuntime, 'prefabs/BattleCard', Prefab, undefined, 'normal'),
                     resources.load(BUNDLES.battleRuntime, 'prefabs/HeroBase', Prefab, undefined, 'normal'),
+                    resources.load(BUNDLES.battleRuntime, 'prefabs/HeroRedBase', Prefab, undefined, 'normal'),
                     resources.load(BUNDLES.battleRuntime, 'prefabs/VSView', Prefab, undefined, 'normal'),
                     resources.load(BUNDLES.battleRuntime, 'prefabs/ArrowProjectile', Prefab, undefined, 'normal'),
                     resources.load(BUNDLES.battleRuntime, 'textures/ui/blue_line/spriteFrame', SpriteFrame, undefined, 'normal'),
@@ -319,6 +344,7 @@ export class MatchController extends Component {
                     resources.load(BUNDLES.battleRuntime, BATTLE_PAUSE_PREFAB_PATH, Prefab, undefined, 'normal'),
                     resources.load(BUNDLES.battleRuntime, ROUND_SETTLEMENT_PREFAB_PATH, Prefab, undefined, 'normal'),
                     resources.load(BUNDLES.battleRuntime, SETTLEMENT_PREFAB_PATH, Prefab, undefined, 'normal'),
+                    resources.load(BUNDLES.battleRuntime, 'prefabs/RewardCard', Prefab, undefined, 'normal'),
                     resources.load(BUNDLES.battleRuntime, SETTLEMENT_SPINE_PATH, sp.SkeletonData, undefined, 'normal'),
                     resources.load(BUNDLES.battleRuntime, SETTLEMENT_ART_PATHS.victory, SpriteFrame, undefined, 'normal'),
                     resources.load(BUNDLES.battleRuntime, SETTLEMENT_ART_PATHS.failure, SpriteFrame, undefined, 'normal'),
@@ -346,12 +372,10 @@ export class MatchController extends Component {
                 settlementRoot.destroy();
                 throw new Error('BattleSettlement requires BattleSettlementView');
             }
-            this.settlement.initialize(settlementData, victoryArt, failureArt);
+            this.settlement.initialize(settlementData, victoryArt, failureArt, rewardCardPrefab);
             this.aimGuide = new AimGuideView(this.world.aim, blueLine, redLine);
-            const lineup = tutorialBattle ? STARTER_LINEUP :
-                app.heroes.snapshot().lineup.filter((id): id is HeroId => !!id);
             const icons: Partial<Record<HeroId, SpriteFrame>> = {};
-            await Promise.all([this.troopAssets.load(resources, app.battleHeroIds), ...lineup.map(async id => {
+            await Promise.all([this.troopAssets.load(resources, app.battleHeroIds), ...app.battleHeroIds.map(async id => {
                 const path = HERO_ICON_PATHS[id];
                 if (!path) return;
                 try {
@@ -372,12 +396,13 @@ export class MatchController extends Component {
             this.arrows = new ArrowProjectiles(this.world.effects, arrowPrefab, this.troopAssets);
             this.deploymentFx = new DeploymentEffects(this.world.effects, this.troopAssets);
             this.hud.initialize(match, () => { void this.openBattlePause(); },
-                winner => this.forceRoundWinner(winner), !tutorialBattle);
+                winner => this.forceRoundWinner(winner), !tutorialBattle, seriesMaxLives);
             this.world.selectedHeroCarousel.initialize(
                 heroBasePrefab,
                 icons,
                 index => this.switchSelectedCard(index),
             );
+            this.world.redHeroDeck.initialize(heroRedBasePrefab, icons);
             const hud = this.hud.node;
             const handRoot = instantiate(handPrefab); this.setUILayer(handRoot); hud.addChild(handRoot);
             this.hand = handRoot.getComponent(BattleHandPanel) ?? undefined;
@@ -426,17 +451,18 @@ export class MatchController extends Component {
             console.info(`[Battle] VS visible (${Math.round(this.clock() - this.metricsStartedAt)}ms)`);
             const vs = vsNode.getComponent(VSView);
             if (!vs) throw new Error('VSView requires VSView component');
+            vs.prepare(match, avatars as SpriteFrame[], battleKind);
             await this.fadeUIOpacity(vsOpacity, 255, MATCH_FADE_SECONDS);
             if (!isValid(this, true) || this.leaving) return;
             matchNode.active = false;
-            await vs.play(match, avatars as SpriteFrame[], animation);
+            await vs.play(animation);
             if (!isValid(this, true) || this.leaving) return;
             this.matchStage = 'battle'; this.hud.node.active = true; this.world.camera.enabled = true;
             await this.fadeUIOpacity(vsOpacity, 0, MATCH_FADE_SECONDS);
             if (!isValid(this, true) || this.leaving) return;
             vsNode.destroy(); matchNode.destroy(); this.matching = undefined;
             this.loaded = true;
-            this.series.setWinsRequired(2);
+            this.series.setWinsRequired(seriesMaxLives);
             this.reset('battle');
             if (tutorialBattle) {
                 this.hud.hideRoundTurn();
@@ -474,7 +500,8 @@ export class MatchController extends Component {
             this.matching?.fail(error);
             if (this.hud) {
                 this.hud.initialize(GameApp.instance.battleMatch ?? createBattleMatch(),
-                    () => { void this.returnHome(); }, undefined, !GameApp.instance.isTutorialBattle);
+                    () => { void this.returnHome(); }, undefined, !GameApp.instance.isTutorialBattle,
+                    seriesWinsRequired(GameApp.instance.currentBattleKind));
                 this.hud.node.active = true; this.label('status', `启动失败：${String(error)}`);
             }
         }
@@ -593,11 +620,13 @@ export class MatchController extends Component {
             this.series.reset(0);
             this.seriesFinalized = false;
             this.session.playerTimeouts = 0;
-            this.session.draftCardUnlocks = [true, true, false, false, false, false];
-            this.session.cardSelectionFreeRerollUsed = false;
+            this.session.draftCardUnlocks = defaultDraftSlotUnlocks(GameApp.instance.currentBattleKind);
+            this.session.cardSelectionFreeRerollsRemaining =
+                defaultFreeDraftRerolls(GameApp.instance.currentBattleKind);
         }
         const startingTeam = this.series.startingTeam;
         this.revision++; this.throwInput?.cancel(); this.camera?.frame('overview', 0);
+        this.syncRedHeroDeckCamera();
         for (const token of this.session.tokens) { token.body.enabled = false; token.getComponent(Collider2D)!.enabled = false; token.node.destroy(); }
         this.session.tokens = []; this.session.pending = null;
         for (const view of this.views.values()) view.node.destroy();
@@ -614,25 +643,28 @@ export class MatchController extends Component {
             this.failRoundTransition(new Error('对局难度配置未初始化'));
             return;
         }
+        const battleKind = GameApp.instance.currentBattleKind;
         this.enemyAI = this.battleDifficulty;
         this.levels = {};
         for (const id of HERO_IDS) this.levels[id] = tutorialBattle ? 1 : profile.heroes[id].level;
         const lineup = tutorialBattle ? STARTER_LINEUP : profile.lineup;
-        const redLineup = tutorialBattle ? STARTER_LINEUP : GameTables.current.heroPool(this.enemyAI);
-        const actionPointMaximum = Math.max(...Object.values(GameTables.current.ai).map(row => row.action_point));
-        const playerActionPoints = this.enemyAI.action_point +
+        const redLineup = tutorialBattle
+            ? STARTER_LINEUP
+            : GameTables.current.heroPool(this.enemyAI, battleKind, this.series.currentRound);
+        this.redHeroOrder = [...redLineup];
+        const blueActionPoints = this.enemyAI.action_point +
             Math.max(0, this.series.currentRound - 1) * PLAYER_ACTION_POINT_ROUND_STEP;
-        const blueActionPoints = Math.min(actionPointMaximum, playerActionPoints);
-        const redActionPoints = this.enemyAI.ai_action_point;
-        this.session.budget = new DeploymentBudget(lineup, redLineup, [blueActionPoints, redActionPoints]);
+        this.session.budget = new DeploymentBudget(lineup, redLineup, [blueActionPoints, 0]);
         this.session.hand = []; this.session.enemyHand = [];
         this.session.draftCards = Array.from({ length: 6 }, () => null);
         this.session.draftCandidates = [];
+        this.session.draftPickedCandidates = [];
         this.session.activeCardIndex = 0;
         this.session.cardSelectionAdPending = false;
         this.session.cardSelectionPointsClaimed = false;
         this.session.cardSelectionPointBonus = Math.floor(blueActionPoints / 2);
         this.session.blueDraftCostsCommitted = false;
+        this.session.redPlayIndex = 0;
         this.session.mode = mode; this.session.turn = startingTeam; this.session.phase = 'overview'; this.session.timer = 0;
         AudioService.stopMusic();
         AudioService.play('roundStart', .68, 0);
@@ -646,6 +678,7 @@ export class MatchController extends Component {
         // after the player commits the draft and the normal battle flow resumes.
         this.hud.showRound(this.series.currentRound, startingTeam, false);
         this.world.selectedHeroCarousel.setSelectedCards([], 0, false);
+        this.world.redHeroDeck.setCards([], 0, false);
         this.refreshHud();
         this.syncVisualSpeed();
     }
@@ -764,6 +797,62 @@ export class MatchController extends Component {
         return this.deploymentFlow.prepareTurn();
     }
 
+    private updateTurnCountdown(team: Team, remaining: number, total: number): void {
+        if (this.session.phase === 'card-selection') {
+            this.hud.hideCountdown();
+            this.hand?.setCountdown(remaining);
+            this.updateRedHeroDeck(remaining);
+            return;
+        }
+        this.hand?.hideCountdown();
+        this.hud.countdown(team, remaining, total);
+    }
+
+    private hideTurnCountdown(): void {
+        this.hud.hideCountdown();
+        this.hand?.hideCountdown();
+    }
+
+    private updateRedHeroDeck(remaining: number): void {
+        const elapsed = TURN_DURATION_SECONDS - remaining;
+        const revealCount = redHeroRevealCount(elapsed, this.redHeroOrder.length);
+        this.world.redHeroDeck.setCards(this.redHeroOrder, revealCount, true);
+    }
+
+    private refreshRedHeroDeck(): void {
+        if (GameApp.instance.isTutorialBattle) {
+            this.world.redHeroDeck.setCards([], 0, false);
+            return;
+        }
+        if (this.session.phase === 'card-selection') {
+            this.updateRedHeroDeck(this.session.turnRemaining);
+            return;
+        }
+        const redOperating = this.session.turn === 1 &&
+            (this.session.phase === 'framing' || this.session.phase === 'ai' ||
+                this.session.phase === 'settling');
+        if (!redOperating) {
+            this.world.redHeroDeck.setCards([], 0, false);
+            return;
+        }
+        const remaining = this.remainingRedHeroes();
+        this.world.redHeroDeck.setCards(remaining, remaining.length, remaining.length > 0);
+    }
+
+    private remainingRedHeroes(): HeroId[] {
+        const equipped = this.session.turn === 1 && this.session.pending ? 1 : 0;
+        const consumed = Math.min(this.redHeroOrder.length, this.session.redPlayIndex + equipped);
+        return this.redHeroOrder.slice(consumed);
+    }
+
+    private syncRedHeroDeckCamera(): void {
+        const camera = this.camera?.camera;
+        if (!camera || !this.world) return;
+        const position = camera.node.position;
+        const scale = camera.orthoHeight / Math.max(1, this.redDeckCameraBaseHeight);
+        this.world.redHeroDeck.alignToCamera(position.x, position.y, scale);
+    }
+
     private availableCards(): HeroId[] { return this.deploymentFlow.availableCards(); }
     private selectDraftCandidate(hero: HeroId): void {
         const tutorial = GameApp.instance.isTutorialBattle;
@@ -814,7 +903,7 @@ export class MatchController extends Component {
     private async watchDraftReward(action: DraftRewardKind, cardIndex?: number): Promise<boolean> {
         if (this.session.phase !== 'card-selection' || this.session.cardSelectionAdPending) return false;
         if (GameApp.instance.isTutorialBattle && this.tutorialStep === 3 &&
-            action === 'unlock' && cardIndex === 2) {
+            action === 'unlock' && cardIndex !== undefined) {
             const unlocked = this.deploymentFlow.unlockCardSelectionSlot(cardIndex);
             if (unlocked) this.setTutorialStep(4);
             this.refreshHud();
@@ -941,6 +1030,7 @@ export class MatchController extends Component {
         this.deploymentFx?.step(dt);
         this.sling().stepRecoil?.(dt);
         this.camera?.update(dt);
+        this.syncRedHeroDeckCamera();
         const deploying = this.deploymentFlow.update(dt);
         const deploymentHighlights = deploying && this.session.phase !== 'combat' &&
             this.session.phase !== 'finishing';
@@ -1127,10 +1217,14 @@ export class MatchController extends Component {
             void app.completeTutorial();
             this.finishTutorialGuide();
         }
-        const formatDetail = (value: FinishMatchResult): string =>
-            `系列赛 ${resolution.score[0]} : ${resolution.score[1]}\n剩余兵量 ${summary.count[0]} : ${summary.count[1]}\n${value.ok
-                ? `金币 +${value.coins} · 星数 ${value.starsDelta >= 0 ? '+' : ''}${value.starsDelta} · 军功 +${value.merit}`
-                : value.message}`;
+        const formatDetail = (value: FinishMatchResult): string => {
+            const rewardSummary = value.ok
+                ? value.mode === 'peak'
+                    ? [`金币 +${value.coins}`, ...(value.items ?? []).map(item => `${item.name} x${item.amount}`)].join(' · ')
+                    : `金币 +${value.coins} · 星数 ${value.starsDelta >= 0 ? '+' : ''}${value.starsDelta} · 军功 +${value.merit}`
+                : value.message;
+            return `系列赛 ${resolution.score[0]} : ${resolution.score[1]}\n剩余兵量 ${summary.count[0]} : ${summary.count[1]}\n${rewardSummary}`;
+        };
         const detail = formatDetail(reward);
         let settlementReady = false;
         try {
@@ -1228,18 +1322,25 @@ export class MatchController extends Component {
         const drafting = this.session.phase === 'card-selection';
         const tutorial = GameApp.instance.isTutorialBattle;
         this.hud.turn(this.session.turn, deploying && !drafting);
-        if (!tutorial && (drafting || (this.session.turn === 0 &&
-            (this.session.phase === 'selecting' || this.session.phase === 'framing' || this.session.phase === 'ready')))) {
+        if (!tutorial && drafting) {
+            this.hud.hideCountdown();
+            this.hand?.setCountdown(this.session.turnRemaining);
+        } else if (!tutorial && this.session.turn === 0 &&
+            (this.session.phase === 'selecting' || this.session.phase === 'framing' || this.session.phase === 'ready')) {
+            this.hand?.hideCountdown();
             this.hud.countdown(this.session.turn, this.session.turnRemaining, TURN_DURATION_SECONDS);
         } else {
+            this.hand?.hideCountdown();
             this.hud.hideCountdown();
         }
+        this.refreshRedHeroDeck();
         if (drafting) {
-            this.hand?.refreshDraft(this.session.draftCandidates, this.session.draftCards,
+            this.hand?.refreshDraft(this.session.draftCandidates, this.session.draftPickedCandidates,
+                this.session.draftCards,
                 this.session.draftCardUnlocks, this.levels, this.session.budget.remaining[0],
                 this.session.budget.maximum[0], this.session.budget.remaining[0],
                 this.session.cardSelectionAdPending, this.session.cardSelectionPointsClaimed,
-                this.session.cardSelectionFreeRerollUsed, this.session.cardSelectionPointBonus);
+                this.session.cardSelectionFreeRerollsRemaining, this.session.cardSelectionPointBonus);
         } else {
             this.hand?.hide();
         }
@@ -1334,10 +1435,12 @@ export class MatchController extends Component {
             matchStage: this.matchStage, hand: this.session.hand, enemyHand: this.session.enemyHand, revision: this.revision,
             tutorialStep: this.tutorialStep,
             draftCandidates: this.session.draftCandidates, draftCards: this.session.draftCards,
+            draftPickedCandidates: this.session.draftPickedCandidates,
             draftCardUnlocks: this.session.draftCardUnlocks, activeCardIndex: this.session.activeCardIndex,
             cardSelectionAdPending: this.session.cardSelectionAdPending,
             cardSelectionPointsClaimed: this.session.cardSelectionPointsClaimed,
-            cardSelectionFreeRerollUsed: this.session.cardSelectionFreeRerollUsed,
+            cardSelectionFreeRerollUsed: this.session.cardSelectionFreeRerollsRemaining <= 0,
+            cardSelectionFreeRerollsRemaining: this.session.cardSelectionFreeRerollsRemaining,
             cardSelectionPointBonus: this.session.cardSelectionPointBonus,
             mode: this.session.mode, phase: this.session.phase, turn: this.session.turn, selected: this.session.selected,
             series: { round: this.series.currentRound, startingTeam: this.series.startingTeam, score: this.series.score, lives: this.series.lives, complete: this.series.complete, winner: this.series.winner },

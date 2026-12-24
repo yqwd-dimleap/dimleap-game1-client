@@ -14,7 +14,7 @@ export const DEFAULT_BATTLE_RULES = Object.freeze({
     actionPoints: 6, labTokenLimit: 12, spawnY: 510,
     zoneContactDepth: 8,
     maxLaunchAngle: 55,
-    arrowFlightMultiplier: 1.5,
+    arrowFlightMultiplier: 1.0,
 });
 
 export type BattleRules = { -readonly [K in keyof typeof DEFAULT_BATTLE_RULES]: number };
