@@ -60,7 +60,7 @@ export class PlayerSettingsController {
                 const view = node.getComponent(SetUpView);
                 if (!view) throw new Error('SetUpView requires SetUpView component');
                 view.initialize(close, () => { void this.openPage('AvatarSetUpView', entry); },
-                    () => { void this.openPage('NickNameModifyView', entry); }, this.app.res.remoteVersion.activeVersion, {
+                    () => { void this.openPage('NickNameModifyView', entry); }, {
                         settings: this.app.player,
                         setMusic: enabled => { this.app.setMusicEnabled(enabled); },
                         setEffects: enabled => { this.app.setEffectsEnabled(enabled); },
