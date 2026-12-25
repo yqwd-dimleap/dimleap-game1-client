@@ -407,17 +407,17 @@ export class CombatModel {
             for (const unit of attackers) {
                 const stats = this.stats(unit);
                 if (stats.attackTier !== 2) continue;
-                const inRange = enemies.some(enemy =>
-                    this.canBeAttacked(enemy) && distance(unit, enemy) <= stats.range + 1e-6);
-                let target: UnitState | undefined, minLoad = Infinity, bestDistance = Infinity;
+                let target: UnitState | undefined, targetInRange = false;
+                let minLoad = Infinity, bestDistance = Infinity;
                 for (const enemy of enemies) {
                     if (!this.canBeAttacked(enemy)) continue;
                     const d = distance(unit, enemy);
-                    if (inRange && d > stats.range + 1e-6) continue;
                     const load = loads.get(enemy.id) ?? 0;
-                    if (load < minLoad || (load === minLoad && (d < bestDistance ||
-                        (d === bestDistance && enemy.id < (target?.id ?? Infinity))))) {
-                        target = enemy; minLoad = load; bestDistance = d;
+                    const inRange = d <= stats.range + 1e-6;
+                    if (!target || (inRange && !targetInRange) ||
+                        (inRange === targetInRange && (load < minLoad || (load === minLoad &&
+                            (d < bestDistance || (d === bestDistance && enemy.id < target.id)))))) {
+                        target = enemy; targetInRange = inRange; minLoad = load; bestDistance = d;
                     }
                 }
                 if (!target) continue;
@@ -436,9 +436,13 @@ export class CombatModel {
         for (const unit of this.units) if (unit.hp > 0) alive.push(unit);
         this.rebuildIndex(alive);
         this.teamUnits[0].length = 0; this.teamUnits[1].length = 0;
-        for (const unit of alive) this.teamUnits[unit.team].push(unit);
+        let hasCike = false;
+        for (const unit of alive) {
+            this.teamUnits[unit.team].push(unit);
+            if (unit.hero === 'cike') hasCike = true;
+        }
         this.assignRangedTargets();
-        this.assignCikeTargets();
+        if (hasCike) this.assignCikeTargets();
         this.rememberPositions(alive);
         const previous = this.previousPositions;
         const damage = this.damage;

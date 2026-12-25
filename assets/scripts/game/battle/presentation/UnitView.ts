@@ -12,8 +12,11 @@ const { ccclass } = _decorator;
 
 const DEFAULT_HEALTH_Y = 55;
 export const MINE_HEALTH_GAP = 15;
+const DAMAGE_POPUP_POOL_LIMIT = 6;
+const TEAM_RING_FILL = new Color(0, 0, 0, 65);
+const TEAM_COLORS_RGB = TEAM_COLORS.map(color => new Color().fromHEX(color));
 
-interface DamagePopup { node: Node; opacity: UIOpacity; age: number }
+interface DamagePopup { node: Node; label: Label; opacity: UIOpacity; age: number }
 
 @ccclass('UnitView')
 export class UnitView extends Component {
@@ -27,6 +30,11 @@ export class UnitView extends Component {
     private deathDuration = 0;
     private damageRoot?: Node;
     private damagePopups: DamagePopup[] = [];
+    private damagePool: DamagePopup[] = [];
+    private ring: Node | null = null;
+    private healthNode: Node | null = null;
+    private healthBar: ProgressBar | null = null;
+    private teamColor = new Color();
     static sortByDepth(views: Iterable<UnitView>, bulk = false, target: UnitView[] = []): void {
         // Unit roots are ground positions: draw higher Y first, then the foreground at lower Y.
         target.length = 0;
@@ -43,18 +51,20 @@ export class UnitView extends Component {
         this.sample = undefined;
         this.deathStarted = undefined; this.deathDuration = 0;
         this.clearDamagePopups();
-        const ring = this.node.getChildByName('TeamRing');
-        const healthNode = this.node.getChildByName('Health');
-        if (ring) ring.active = privateDetails;
-        if (healthNode) healthNode.active = privateDetails && BATTLE_FEEDBACK.healthBars;
+        this.ring = this.node.getChildByName('TeamRing');
+        this.healthNode = this.node.getChildByName('Health');
+        this.healthBar = this.healthNode?.getComponent(ProgressBar) ?? null;
+        if (this.ring) this.ring.active = privateDetails;
+        if (this.healthNode) this.healthNode.active = privateDetails && BATTLE_FEEDBACK.healthBars;
         this.visual = this.node.getChildByName('SpineVisual')!.getComponent(TroopSpineView)!;
         this.visual.configure(unit.hero, assets, unit.hero === 'dilei' || unit.action === 'idle' ? 'idle' : 'walk',
             unit.facingX ?? 1, cached, batch, true);
         this.visual.setTeam(unit.team, assets);
-        const g = privateDetails ? this.node.getChildByName('TeamRing')!.getComponent(Graphics)! : null;
+        this.teamColor = TEAM_COLORS_RGB[unit.team];
+        const g = privateDetails ? this.ring?.getComponent(Graphics) : null;
         if (g) {
-        g.clear(); g.fillColor = new Color(0, 0, 0, 65); g.ellipse(0, -12, 18, 7); g.fill();
-        g.strokeColor = new Color().fromHEX(TEAM_COLORS[unit.team]); g.lineWidth = 2; g.ellipse(0, -12, 18, 7); g.stroke();
+        g.clear(); g.fillColor = TEAM_RING_FILL; g.ellipse(0, -12, 18, 7); g.fill();
+        g.strokeColor = this.teamColor; g.lineWidth = 2; g.ellipse(0, -12, 18, 7); g.stroke();
         }
         this.sync(unit, 1, 0);
     }
@@ -67,23 +77,24 @@ export class UnitView extends Component {
             if (this.deathStarted === undefined) {
                 this.deathStarted = elapsed; this.node.setPosition(unit.x, unit.y);
                 this.deathDuration = this.visual.playDeath();
-                for (const name of ['TeamRing', 'Health']) {
-                    const detail = this.node.getChildByName(name); if (detail) detail.active = false;
-                }
+                if (this.ring) this.ring.active = false;
+                if (this.healthNode) this.healthNode.active = false;
+            }
+            if (elapsed - this.deathStarted + 1e-8 >= this.deathDuration) {
+                this.node.active = false;
+                return;
             }
             this.visual.setPlaybackScale(speed);
-            this.node.active = elapsed - this.deathStarted + 1e-8 < this.deathDuration;
+            this.node.active = true;
             return;
         }
         this.node.active = true;
         this.node.setPosition(unit.x, unit.y); this.visual.setPlaybackScale(speed);
-        const healthNode = this.node.getChildByName('Health');
-        if (healthNode) healthNode.active = this.details && BATTLE_FEEDBACK.healthBars && unit.hp > 0;
+        if (this.healthNode) this.healthNode.active = this.details && BATTLE_FEEDBACK.healthBars && unit.hp > 0;
         if (unit.hp <= 0) {
-            const ring = this.node.getChildByName('TeamRing');
-            if (ring) ring.active = false;
+            if (this.ring) this.ring.active = false;
         }
-        this.syncHealthHeight(unit, healthNode);
+        this.syncHealthHeight(unit, this.healthNode);
         if (!BATTLE_FEEDBACK.damageValues) this.clearDamagePopups();
         if (previousHp >= 0 && unit.hp < previousHp) {
             this.visual.playHit();
@@ -115,9 +126,10 @@ export class UnitView extends Component {
         this.visual.setMineBlink(unit.hero === 'dilei' ? unit.mineBlinkRemaining : undefined);
         this.attackSerial = serial;
         if (!this.details || unit.hp === previousHp) return;
-        const health = healthNode!.getComponent(ProgressBar)!;
-        health.progress = unit.hp / unit.maxHp;
-        if (health.barSprite) health.barSprite.color = new Color().fromHEX(TEAM_COLORS[unit.team]);
+        if (this.healthBar) {
+            this.healthBar.progress = unit.hp / unit.maxHp;
+            if (this.healthBar.barSprite) this.healthBar.barSprite.color = this.teamColor;
+        }
     }
     update(dt: number): void {
         for (let index = this.damagePopups.length - 1; index >= 0; index--) {
@@ -125,7 +137,7 @@ export class UnitView extends Component {
             popup.age += dt;
             const progress = Math.min(1, popup.age / .7);
             if (progress >= 1 || !isValid(popup.node, true)) {
-                if (isValid(popup.node, true)) popup.node.destroy();
+                this.recycleDamagePopup(popup);
                 this.damagePopups.splice(index, 1);
                 continue;
             }
@@ -133,6 +145,7 @@ export class UnitView extends Component {
             popup.opacity.opacity = Math.round(255 * (1 - progress));
         }
     }
+    setPlaybackScale(speed: number): void { this.visual?.setPlaybackScale(speed); }
     private spawnDamageValue(damage: number): void {
         if (!(damage > 0)) return;
         if (!this.damageRoot) {
@@ -140,13 +153,20 @@ export class UnitView extends Component {
             this.damageRoot.layer = this.node.layer;
             this.node.addChild(this.damageRoot);
         }
+        const popup = this.damagePool.pop() ?? this.createDamagePopup();
+        popup.age = 0;
+        popup.label.string = `-${Math.max(1, Math.round(damage))}`;
+        popup.opacity.opacity = 255;
+        popup.node.setPosition(0, 68, 0);
+        popup.node.active = true;
+        this.damagePopups.push(popup);
+    }
+    private createDamagePopup(): DamagePopup {
         const node = new Node('DamageValue');
         node.layer = this.node.layer;
-        this.damageRoot.addChild(node);
-        node.setPosition(0, 68, 0);
+        this.damageRoot!.addChild(node);
         node.addComponent(UITransform).setContentSize(140, 42);
         const label = node.addComponent(Label);
-        label.string = `-${Math.max(1, Math.round(damage))}`;
         label.fontSize = 24;
         label.lineHeight = 30;
         label.isBold = true;
@@ -155,10 +175,20 @@ export class UnitView extends Component {
         label.outlineColor = new Color(92, 28, 15, 255);
         label.outlineWidth = 2;
         const opacity = node.addComponent(UIOpacity);
-        this.damagePopups.push({ node, opacity, age: 0 });
+        return { node, label, opacity, age: 0 };
+    }
+    private recycleDamagePopup(popup: DamagePopup): void {
+        if (isValid(popup.node, true)) {
+            popup.node.active = false;
+            if (this.damagePool.length < DAMAGE_POPUP_POOL_LIMIT) {
+                this.damagePool.push(popup);
+                return;
+            }
+            popup.node.destroy();
+        }
     }
     private clearDamagePopups(): void {
-        for (const popup of this.damagePopups) if (isValid(popup.node, true)) popup.node.destroy();
+        for (const popup of this.damagePopups) this.recycleDamagePopup(popup);
         this.damagePopups.length = 0;
     }
     private syncHealthHeight(unit: UnitState, healthNode: Node | null): number {

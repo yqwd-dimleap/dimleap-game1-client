@@ -21,9 +21,9 @@ const clampNumber = (value: number, minimum: number, maximum: number): number =>
     Math.max(minimum, Math.min(maximum, value));
 
 /** Candidates use the same constrained pull, actual socket origin and damped banks as the guide. */
-export function planBotShot(start: Point, tokens: Deployment[], available: HeroId[], team: Team, zones: readonly Zone[] = ZONES,
+export function* planBotShotSteps(start: Point, tokens: Deployment[], available: HeroId[], team: Team, zones: readonly Zone[] = ZONES,
     geometry?: BotLaunchGeometry, difficulty?: Readonly<AIRuntime>, random: () => number = Math.random,
-    obstacles: readonly CombatObstacle[] = [], usedHeroes: readonly HeroId[] = []): BotPlan {
+    obstacles: readonly CombatObstacle[] = [], usedHeroes: readonly HeroId[] = []): Generator<void, BotPlan, void> {
     // The caller supplies the authoritative AI pool; player unlock state must not filter it.
     available = Array.from(new Set(available));
     if (!available.length) throw new Error('Bot has no affordable cards');
@@ -111,6 +111,7 @@ export function planBotShot(start: Point, tokens: Deployment[], available: HeroI
             const dx = tx - start.x, dy = target.y - start.y, length = Math.hypot(dx, dy);
             if (!length || dy * sign <= 0 || Math.abs(dy) / length < Math.cos(RULES.maxLaunchAngle * Math.PI / 180)) continue;
             for (let sample = 0; sample <= 20; sample++) {
+                yield;
                 const power = sample / 20, drag = RULES.minDrag + power * (maxDrag - RULES.minDrag);
                 const request = { x: dx / length * drag, y: dy / length * drag };
                 const pull = geometry ? geometry.constrain(request) : clampedPull(request.x, request.y, team, maxDrag);
@@ -161,4 +162,14 @@ export function planBotShot(start: Point, tokens: Deployment[], available: HeroI
         if (perturbed) best = { ...perturbed, hero: best.hero, reason: best.reason };
     }
     return best;
+}
+
+/** Synchronous wrapper for callers that still need the complete plan immediately. */
+export function planBotShot(start: Point, tokens: Deployment[], available: HeroId[], team: Team, zones: readonly Zone[] = ZONES,
+    geometry?: BotLaunchGeometry, difficulty?: Readonly<AIRuntime>, random: () => number = Math.random,
+    obstacles: readonly CombatObstacle[] = [], usedHeroes: readonly HeroId[] = []): BotPlan {
+    const steps = planBotShotSteps(start, tokens, available, team, zones, geometry, difficulty, random, obstacles, usedHeroes);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
 }

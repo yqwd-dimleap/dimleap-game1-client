@@ -1,4 +1,4 @@
-import { _decorator, Component, RigidBody2D, CircleCollider2D, Vec2, Label, Color, UITransform, UIOpacity, instantiate, Node } from 'cc';
+import { _decorator, Component, RigidBody2D, CircleCollider2D, Vec2, Label, Color, UITransform, UIOpacity, instantiate, Node, director } from 'cc';
 import { Deployment, HeroId, HEROES, Point, RULES, Team, Zone, ZONES, zoneAt } from '../../../model/config/PrototypeConfig';
 import { insideArena } from '../../../model/battle/ThrowMath';
 import { TroopAssets } from '../presentation/TroopAssets';
@@ -6,6 +6,8 @@ import { TroopSpineView } from '../presentation/TroopSpineView';
 import { deploymentTroopCount, heroStats } from '../../../model/hero/HeroProgress';
 import { TokenBaseView } from '../presentation/TokenBaseView';
 import { BATTLE_VISUAL_SCALE } from '../../../model/config/BattleVisualScale';
+import { GameTables } from '../../../model/config/GameTables';
+import { MAX_ZONE_BONUS } from '../../../model/battle/BattleMap';
 const { ccclass } = _decorator;
 const BONUS_COLOR = new Color().fromHEX('#52FF56');
 const NORMAL_COLOR = new Color().fromHEX('#FFFFFF');
@@ -29,11 +31,17 @@ export class TokenBody extends Component {
     private bonusNode!: Node;
     private bonusLabel!: Label;
     private initialCount = 0;
+    private maxCount = 0;
     private readonly probe: Deployment = { id: 0, team: 0, hero: 'shield', level: 1, x: 0, y: 0 };
     private exiting = false;
     private playbackScale = 1;
     private countChange?: { label: Label; opacity: UIOpacity; elapsed: number; direction: number };
     private arrivals = new Map<TroopSpineView, { x: number; y: number; elapsed: number; delay: number }>();
+    private revealedCount = 0;
+    private arrivalThreshold = -1;
+    private visualBuildQueued = false;
+    private static pendingVisualBuilders: TokenBody[] = [];
+    private static visualBuildFrame = -1;
     get baseAppearing(): boolean { return this.baseView.appearing; }
     get baseState(): string { return this.baseView.state; }
     get displayedBonus(): number { return Math.max(0, this.shownCount - this.initialCount); }
@@ -47,7 +55,7 @@ export class TokenBody extends Component {
     }
     configure(id: number, team: Team, hero: HeroId, live: boolean, assets: TroopAssets): void {
         this.id = id; this.team = team; this.hero = hero; this.launched = live; this.enteredArena = live && insideArena(this.node.position);
-        this.assets = assets; this.shownCount = -1;
+        this.assets = assets; this.shownCount = -1; this.revealedCount = 0;
         const base = this.node.getChildByName('Board')!;
         this.baseView = new TokenBaseView(base, assets.tokenBaseVariants, team, live, assets.bufferFire);
         base.setScale(BATTLE_VISUAL_SCALE.tokenBase, BATTLE_VISUAL_SCALE.tokenBase, 1);
@@ -58,6 +66,7 @@ export class TokenBody extends Component {
         this.bonusNode = this.node.getChildByName('Bonus')!;
         this.bonusLabel = this.bonusNode.getComponent(Label)!;
         this.initialCount = heroStats(this.hero, this.level).count;
+        this.maxCount = this.initialCount + GameTables.current.hero(this.hero).initial_count_bonus * MAX_ZONE_BONUS;
         if (!this.troopVisuals.length) this.troopVisuals.push(this.baseView.troopRoot.getChildByName('SpineVisual')!.getComponent(TroopSpineView)!);
         for (const visual of this.troopVisuals) this.configureVisual(visual);
         const body = this.body;
@@ -84,6 +93,14 @@ export class TokenBody extends Component {
     }
     update(dt: number): void {
         this.baseView?.step(dt);
+        const revealConsumedFrame = this.revealNextTroop();
+        if (!revealConsumedFrame && !this.exiting && this.troopVisuals.length < this.maxCount) {
+            if (!this.visualBuildQueued) {
+                this.visualBuildQueued = true;
+                TokenBody.pendingVisualBuilders.push(this);
+            }
+            TokenBody.processVisualBuildQueue();
+        }
         for (const [visual, arrival] of this.arrivals) {
             arrival.elapsed += Math.max(0, Math.min(dt, .1)) * this.playbackScale;
             // Match the reinforcement clip's impact at ~0.433 seconds, with a small stagger.
@@ -115,7 +132,18 @@ export class TokenBody extends Component {
         }
         if (this.exiting && this.baseView.state === 'hidden') this.node.active = false;
     }
-    setPlaybackScale(speed: number): void { this.playbackScale = speed; this.baseView?.setSpeed(speed); }
+    onDestroy(): void {
+        if (this.visualBuildQueued) {
+            this.visualBuildQueued = false;
+            const index = TokenBody.pendingVisualBuilders.indexOf(this);
+            if (index >= 0) TokenBody.pendingVisualBuilders.splice(index, 1);
+        }
+    }
+    setPlaybackScale(speed: number): void {
+        this.playbackScale = speed;
+        this.baseView?.setSpeed(speed);
+        for (const visual of this.troopVisuals) visual.setPlaybackScale(speed);
+    }
     settleBase(): void { if (this.enteredArena) this.baseView.land(); }
     beginCombat(): void {
         if (!this.isValid || !this.node?.isValid) return;
@@ -180,36 +208,107 @@ export class TokenBody extends Component {
         this.shownCount = count;
         this.arrivals.clear();
         for (const visual of this.troopVisuals) visual.setArrivalScale(1);
-        // Keep extra views for later zone changes; changing a bonus never churns Skeleton instances.
-        while (this.troopVisuals.length < count) {
-            const copy = instantiate(this.troopVisuals[0].node);
-            copy.name = `SpineSoldier_${this.troopVisuals.length + 1}`;
-            this.baseView.troopRoot.addChild(copy);
-            const visual = copy.getComponent(TroopSpineView)!;
-            this.configureVisual(visual); this.troopVisuals.push(visual);
-        }
-        const columns = Math.min(3, count), rows = Math.ceil(count / columns);
-        // A single row sits higher so the artwork, rather than its feet, centres on the base.
-        const groundY = rows === 1 ? -10 : -24;
-        this.troopVisuals.forEach((visual, index) => {
-            visual.node.active = index < count;
-            if (index >= count) return;
-            const row = Math.floor(index / columns), rowCount = Math.min(columns, count - row * columns);
-            // Ground positions stay inside the base. Back rows draw first, with upright artwork.
-            const x = (index % columns - (rowCount - 1) / 2) * 28;
-            const y = groundY + (rows - 1 - row) * Math.min(18, 48 / Math.max(1, rows - 1));
-            visual.node.setPosition(x, y, 0);
-            if (added > 0 && index >= previous) {
-                this.arrivals.set(visual, { x, y, elapsed: 0, delay: (index - previous) * .035 });
-                visual.node.setPosition(x, y + 150, 0); visual.setArrivalScale(1.9);
+        // Keep extra views for later zone changes; new Skeleton instances are built across
+        // frames so entering a high-level bonus never creates a single-frame hitch.
+        this.arrivalThreshold = added > 0 ? previous : -1;
+        if (previous < 0) this.revealedCount = Math.min(1, count);
+        else if (count < this.revealedCount) {
+            for (let index = count; index < this.revealedCount; index++) {
+                const visual = this.troopVisuals[index];
+                if (!visual) continue;
+                visual.node.active = false;
+                this.arrivals.delete(visual);
             }
-            visual.node.setSiblingIndex(this.baseView.troopRoot.children.length - 1);
-        });
+            this.revealedCount = Math.max(0, count);
+        }
+        this.layoutRevealedTroops();
         this.bonusLabel.string = `${count}`;
         this.bonusLabel.node.setSiblingIndex(this.node.children.length - 1);
         if (delta !== 0) this.showCountChange(delta);
         else if (!animate && this.countChange) this.countChange.label.node.active = false;
         return added;
+    }
+    private static processVisualBuildQueue(): void {
+        if (!TokenBody.pendingVisualBuilders.length) return;
+        if (!TokenBody.reserveVisualBuildFrame()) return;
+        while (TokenBody.pendingVisualBuilders.length) {
+            const token = TokenBody.pendingVisualBuilders.shift()!;
+            token.visualBuildQueued = false;
+            if (!token.isValid || !token.node?.isValid || token.exiting ||
+                token.troopVisuals.length >= token.maxCount) continue;
+            token.createNextTroopVisual();
+            if (token.troopVisuals.length < token.maxCount) {
+                token.visualBuildQueued = true;
+                TokenBody.pendingVisualBuilders.push(token);
+            }
+            return;
+        }
+    }
+    private static reserveVisualBuildFrame(): boolean {
+        const frame = director.getTotalFrames();
+        if (TokenBody.visualBuildFrame === frame) return false;
+        TokenBody.visualBuildFrame = frame;
+        return true;
+    }
+    private createNextTroopVisual(): void {
+        const template = this.troopVisuals[0];
+        if (!template) return;
+        const copy = instantiate(template.node);
+        copy.active = false;
+        const index = this.troopVisuals.length;
+        copy.name = `SpineSoldier_${index + 1}`;
+        this.baseView.troopRoot.addChild(copy);
+        const visual = copy.getComponent(TroopSpineView)!;
+        this.configureVisual(visual);
+        this.troopVisuals.push(visual);
+        visual.setArrivalScale(1);
+        visual.node.setPosition(0, 0, 0);
+    }
+    private revealNextTroop(): boolean {
+        if (this.exiting || this.revealedCount >= this.shownCount) return false;
+        const index = this.revealedCount;
+        if (this.troopVisuals.length <= index) {
+            if (!TokenBody.reserveVisualBuildFrame()) return false;
+            this.createNextTroopVisual();
+            return true;
+        }
+        const visual = this.troopVisuals[index];
+        visual.setPlaybackScale(this.playbackScale);
+        visual.node.active = true;
+        const point = this.troopPosition(index, this.shownCount);
+        visual.node.setPosition(point.x, point.y, 0);
+        visual.setArrivalScale(1);
+        if (this.arrivalThreshold >= 0 && index >= this.arrivalThreshold) {
+            this.startArrival(visual, point.x, point.y, 0);
+        }
+        this.revealedCount++;
+        return true;
+    }
+    private layoutRevealedTroops(): void {
+        const count = this.shownCount;
+        for (let index = 0; index < this.revealedCount; index++) {
+            const visual = this.troopVisuals[index];
+            if (!visual) continue;
+            visual.node.active = true;
+            const point = this.troopPosition(index, count);
+            visual.node.setPosition(point.x, point.y, 0);
+            visual.setArrivalScale(1);
+        }
+    }
+    private troopPosition(index: number, count: number): { x: number; y: number } {
+        const columns = Math.min(3, count), rows = Math.ceil(count / columns);
+        // A single row sits higher so the artwork, rather than its feet, centres on the base.
+        const groundY = rows === 1 ? -10 : -24;
+        const row = Math.floor(index / columns), rowCount = Math.min(columns, count - row * columns);
+        return {
+            x: (index % columns - (rowCount - 1) / 2) * 28,
+            y: groundY + (rows - 1 - row) * Math.min(18, 48 / Math.max(1, rows - 1)),
+        };
+    }
+    private startArrival(visual: TroopSpineView, x: number, y: number, delay: number): void {
+        this.arrivals.set(visual, { x, y, elapsed: 0, delay });
+        visual.node.setPosition(x, y + 150, 0);
+        visual.setArrivalScale(1.9);
     }
     private showCountChange(delta: number): void {
         if (!this.countChange) {

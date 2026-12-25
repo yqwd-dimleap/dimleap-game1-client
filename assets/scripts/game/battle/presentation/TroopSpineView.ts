@@ -85,7 +85,7 @@ export class TroopSpineView extends Component {
         assets.attachBatch(this.skeleton);
         this.skeleton.enableBatch = batch;
         this.skeleton.setAnimationCacheMode(cached ? sp.Skeleton.AnimationCacheMode.SHARED_CACHE : sp.Skeleton.AnimationCacheMode.REALTIME);
-        if (!same || this.skeleton.skeletonData !== assets.get(hero)) this.skeleton.skeletonData = assets.get(hero);
+        if (this.skeleton.skeletonData !== assets.get(hero)) this.skeleton.skeletonData = assets.get(hero);
         this.setFacing(facingX);
         this.current = ''; this.play(initial);
     }

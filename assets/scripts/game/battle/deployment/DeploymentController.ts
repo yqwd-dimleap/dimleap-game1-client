@@ -8,6 +8,15 @@ import type { BattleSession } from '../BattleSession';
 import type { TokenBody } from '../physics/TokenBody';
 import { DEBUG } from 'cc/env';
 
+const AI_PLAN_FRAME_BUDGET_MS = 5;
+
+export type DeploymentPlan = Shot & { hero: HeroId };
+export interface BotPlanTask {
+    /** Advance within the supplied millisecond deadline; returns the final plan once ready. */
+    advance(deadline: number): DeploymentPlan | null;
+    cancel(): void;
+}
+
 export interface DeploymentPorts {
     clearAim(resetPouch?: boolean): void;
     cameraMoving(): boolean;
@@ -19,7 +28,7 @@ export interface DeploymentPorts {
     frame(stage: ReturnType<typeof aimStage> | 'overview'): void;
     spawnPoint(): Point;
     spawnToken(team: Team, hero: HeroId, point: Point, live: boolean): TokenBody;
-    botPlan(available: HeroId[], usedHeroes: readonly HeroId[]): Shot & { hero: HeroId };
+    createBotPlan(available: HeroId[], usedHeroes: readonly HeroId[]): BotPlanTask;
     label(key: string, text: string): void;
     toast(message: string): void;
     refreshHud(): void;
@@ -40,10 +49,13 @@ export interface DeploymentPorts {
 /** Per-base bonus settlement and whole-shot turn switching, independent of scene assembly. */
 export class DeploymentController {
     private resting = new Map<TokenBody, number>();
+    private botPlanTask?: BotPlanTask;
     constructor(private state: BattleSession, private ports: DeploymentPorts) {}
     update(dt: number): boolean {
         if (this.state.phase !== 'settling') this.resting.clear();
+        if (this.botPlanTask && this.state.phase !== 'framing') this.cancelPlanning();
         if (this.updateTurnClock(dt)) return true;
+        if (this.botPlanTask) { this.advanceBotPlan(); return true; }
         if (this.state.phase === 'overview') {
             this.state.timer += dt;
             if (this.ports.introReady()) this.prepareCardSelection();
@@ -97,6 +109,22 @@ export class DeploymentController {
         }
         return this.state.phase !== 'combat' && this.state.phase !== 'finishing';
     }
+    cancelPlanning(): void {
+        this.botPlanTask?.cancel();
+        this.botPlanTask = undefined;
+    }
+    private advanceBotPlan(): void {
+        const task = this.botPlanTask!;
+        const plan = task.advance(Date.now() + AI_PLAN_FRAME_BUDGET_MS);
+        if (!plan) return;
+        this.botPlanTask = undefined;
+        this.state.selected = plan.hero;
+        this.state.pending = this.ports.spawnToken(this.state.turn, plan.hero, this.ports.spawnPoint(), false);
+        this.state.phase = 'framing';
+        this.ports.label('status', `敌方选卡：${HEROES[plan.hero].name} · 发射后消耗 ${HEROES[plan.hero].cost} 点`);
+        this.state.lastBotPlan = plan;
+        this.ports.refreshHud();
+    }
     private updateTurnClock(dt: number): boolean {
         if (!this.ports.turnClockEnabled()) {
             this.ports.hideTurnCountdown();
@@ -144,6 +172,7 @@ export class DeploymentController {
         if (pending.node?.isValid) pending.node.destroy();
     }
     prepareTurn(): void {
+        this.cancelPlanning();
         this.discardPending();
         this.ports.clearAim();
         this.state.selected = null; this.state.lastBotPlan = null;
@@ -160,12 +189,11 @@ export class DeploymentController {
             // Red follows the current round's configured hero pool strictly in order.
             const hand = [available[0]];
             this.state.enemyHand = hand;
-            const plan = this.ports.botPlan(hand, this.state.budget.used[this.state.turn]);
-            this.state.selected = plan.hero;
-            this.state.pending = this.ports.spawnToken(this.state.turn, plan.hero, this.ports.spawnPoint(), false);
-            this.ports.frame(aimStage(this.state.turn)); this.state.phase = 'framing';
-            this.ports.label('status', `敌方选卡：${HEROES[plan.hero].name} · 发射后消耗 ${HEROES[plan.hero].cost} 点`);
-            this.state.lastBotPlan = plan;
+            this.state.selected = hand[0];
+            this.state.phase = 'framing';
+            this.botPlanTask = this.ports.createBotPlan(hand, this.state.budget.used[this.state.turn]);
+            this.ports.frame(aimStage(this.state.turn));
+            this.ports.label('status', '敌方正在选择出牌…');
         } else if (this.state.mode === 'battle') {
             this.state.turnRemaining = TURN_DURATION_SECONDS;
             if (!this.state.hand.length) { this.cannotTurn(); return; }
@@ -192,6 +220,7 @@ export class DeploymentController {
         this.ports.refreshHud();
     }
     prepareCardSelection(): void {
+        this.cancelPlanning();
         this.discardPending();
         this.ports.clearAim();
         this.state.hand = [];

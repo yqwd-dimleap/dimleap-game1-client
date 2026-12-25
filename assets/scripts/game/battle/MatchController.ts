@@ -19,7 +19,7 @@ import { TEAM_COLORS } from '../../ui/theme/BattleTheme';
 import { CombatRunner } from './combat/CombatRunner';
 import { BattleSession, MAX_PLAYER_TIMEOUTS, TURN_DURATION_SECONDS } from './BattleSession';
 import type { BattleMode as Mode } from './BattleSession';
-import { DeploymentController } from './deployment/DeploymentController';
+import { DeploymentController, type BotPlanTask, type DeploymentPlan } from './deployment/DeploymentController';
 import { ResourceScope } from '../../core/ResourceScope';
 import { BUNDLES } from '../../core/Bundles';
 import { createBattleConfig } from '../../model/battle/BattleConfig';
@@ -33,7 +33,7 @@ import { arenaEdges, bonusAt, configureArenaFromRails, RailRect, Deployment, DEP
 import { TokenBody } from './physics/TokenBody';
 import { shotFromDrag, guidePath, Shot, clampedPull, canEnterArena, shotWaitLimit } from '../../model/battle/ThrowMath';
 import { ThrowInput } from './deployment/ThrowInput';
-import { planBotShot } from './ai/BotDeployer';
+import { planBotShot, planBotShotSteps } from './ai/BotDeployer';
 import { CombatModel, AttackEvent } from '../../model/battle/CombatModel';
 import {
     BattleSeries, defaultDraftSlotUnlocks, defaultFreeDraftRerolls, livesBeforeRound, ROUND_SETTLEMENT_DELAY,
@@ -84,7 +84,7 @@ export class MatchController extends Component {
         updateIngress: () => this.updateTokenIngress(), pullLimit: () => this.pullLimit(), aim: (dx, dy) => this.aim(dx, dy),
         finishShot: () => this.finishShot(), beginCombat: () => this.beginCombat(), frame: stage => this.camera?.frame(stage),
         spawnPoint: () => this.spawnPoint(), spawnToken: (team, hero, point, live) => this.spawnToken(team, hero, point, live),
-        botPlan: (available, usedHeroes) => this.botPlan(available, usedHeroes), label: (key, value) => this.label(key, value),
+        createBotPlan: (available, usedHeroes) => this.createBotPlan(available, usedHeroes), label: (key, value) => this.label(key, value),
         toast: message => ToastService.show(message), refreshHud: () => this.refreshHud(),
         cancelInput: () => this.throwInput?.cancel(), blocked: () => this.paused || this.gmVisible,
         introReady: () => this.hud.introReady,
@@ -132,6 +132,7 @@ export class MatchController extends Component {
     private redDeckCameraBaseHeight = 1;
 
     private views = new Map<number, UnitView>();
+    private unitViewPool: UnitView[] = [];
     private depthScratch: UnitView[] = [];
     private depthSortElapsed = 0;
     private static readonly DEPTH_SORT_INTERVAL = 1 / 15;
@@ -627,9 +628,14 @@ export class MatchController extends Component {
         const startingTeam = this.series.startingTeam;
         this.revision++; this.throwInput?.cancel(); this.camera?.frame('overview', 0);
         this.syncRedHeroDeckCamera();
+        this.deploymentFlow.cancelPlanning();
         for (const token of this.session.tokens) { token.body.enabled = false; token.getComponent(Collider2D)!.enabled = false; token.node.destroy(); }
         this.session.tokens = []; this.session.pending = null;
-        for (const view of this.views.values()) view.node.destroy();
+        for (const view of this.views.values()) {
+            if (!isValid(view.node, true)) continue;
+            view.node.active = false;
+            this.unitViewPool.push(view);
+        }
         this.arrows?.clear();
         this.deploymentFx?.clear();
         this.combatRunner.simulationMs = 0; this.combatRunner.droppedSeconds = 0;
@@ -749,6 +755,41 @@ export class MatchController extends Component {
             this.session.lastBotPlan = this.botPlan([this.session.pending.hero], this.session.budget.used[1]);
             this.session.timer = 0;
         }
+    }
+    private createBotPlan(available: HeroId[], usedHeroes: readonly HeroId[]): BotPlanTask {
+        const sling = this.sling(), transform = this.board.getComponent(UITransform)!;
+        const steps = planBotShotSteps(this.spawnPoint(), this.deployment(), available, this.session.turn, this.session.zones, {
+            maxDrag: this.pullLimit(), constrain: pull => this.constrainedPull(pull.x, pull.y),
+            origin: pull => {
+                if (!sling.spineDriven) { const p = this.spawnPoint(); return { x: p.x - pull.x, y: p.y - pull.y }; }
+                sling.aimPull(pull, this.pullLimit());
+                return transform.convertToNodeSpaceAR(sling.mountedWorldPosition(this.tokenMountHeight));
+            },
+        }, this.enemyAI, Math.random, this.session.obstacles, usedHeroes);
+        let finished = false;
+        const restoreSling = (): void => {
+            if (sling.isValid && sling.node?.isValid) sling.reset();
+        };
+        return {
+            advance: (deadline: number): DeploymentPlan | null => {
+                if (finished) return null;
+                while (Date.now() < deadline) {
+                    const step = steps.next();
+                    if (step.done) {
+                        finished = true;
+                        restoreSling();
+                        return step.value;
+                    }
+                }
+                restoreSling();
+                return null;
+            },
+            cancel: (): void => {
+                if (finished) return;
+                finished = true;
+                restoreSling();
+            },
+        };
     }
     private botPlan(available: HeroId[], usedHeroes: readonly HeroId[] = []): Shot & { hero: HeroId } {
         const sling = this.sling(), transform = this.board.getComponent(UITransform)!;
@@ -1072,7 +1113,7 @@ export class MatchController extends Component {
         this.depthSortElapsed += dt;
         if (this.depthSortElapsed < MatchController.DEPTH_SORT_INTERVAL) return;
         this.depthSortElapsed = 0;
-        UnitView.sortByDepth(this.views.values(), false, this.depthScratch);
+        UnitView.sortByDepth(this.views.values(), !sys.isNative, this.depthScratch);
     }
 
     private movingSpeedEnvelope(): number { return this.deploymentFlow.movingSpeedEnvelope(); }
@@ -1095,11 +1136,20 @@ export class MatchController extends Component {
         this.combatRunner.reset(this.model.configuration.rules);
         for (const token of tokens) token.beginCombat();
         for (const unit of this.model.units) {
-            const node = instantiate(this.unitPrefab); this.setWorldLayer(node); this.unitRoot.addChild(node);
-            const view = node.getComponent(UnitView)!; view.configure(unit, this.troopAssets); this.views.set(unit.id, view);
+            let view = this.unitViewPool.pop();
+            if (!view || !isValid(view.node, true)) {
+                const node = instantiate(this.unitPrefab);
+                this.setWorldLayer(node);
+                this.unitRoot.addChild(node);
+                view = node.getComponent(UnitView)!;
+            } else {
+                view.node.active = true;
+            }
+            view.configure(unit, this.troopAssets);
+            this.views.set(unit.id, view);
         }
         this.depthSortElapsed = 0;
-        UnitView.sortByDepth(this.views.values(), false, this.depthScratch);
+        UnitView.sortByDepth(this.views.values(), !sys.isNative, this.depthScratch);
         this.session.phase = 'combat'; this.combatRunner.accumulator = 0;
         this.syncVisualSpeed();
         this.label('status', '自动战斗 · 落点决定站位，增益提升兵数与属性');
@@ -1489,7 +1539,7 @@ export class MatchController extends Component {
 
     private syncVisualSpeed(forcePause = false): void {
         const speed = forcePause || this.paused || this.gmVisible || this.session.phase === 'result' || this.session.phase === 'building' ? 0 : (this.session.phase === 'combat' || this.session.phase === 'finishing') && this.fast ? 2 : 1;
-        for (const visual of this.world.node.getComponentsInChildren(TroopSpineView)) visual.setPlaybackScale(speed);
+        for (const view of this.views.values()) view.setPlaybackScale(speed);
         for (const token of this.session.tokens) token.setPlaybackScale(speed);
         this.arrows?.setSpeed(speed);
         this.deploymentFx?.setSpeed(speed);
@@ -1501,6 +1551,7 @@ export class MatchController extends Component {
     private onShow(): void { if (this.leaving) return; this.paused = false; this.combatRunner.accumulator = 0; PhysicsSystem2D.instance.enable = !this.gmVisible; this.syncVisualSpeed(); }
     onDestroy(): void {
         MatchOverlayHandoff.release();
+        this.deploymentFlow.cancelPlanning();
         this.unschedule(this.beginNextRound);
         this.cancelTutorialExplanation();
         PhysicsSystem2D.instance.enable = false;
