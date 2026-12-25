@@ -150,6 +150,10 @@ export class CombatModel {
     }
     private isMine(unit: UnitState): boolean { return unit.hero === 'dilei'; }
     private isImmobile(unit: UnitState): boolean { return unit.hero === 'jiantalou' || this.isMine(unit); }
+    /** Cike is only vulnerable during its attack clip; idle, walk and born are invulnerable. */
+    private canBeAttacked(unit: UnitState): boolean {
+        return unit.hero !== 'cike' || unit.action === 'attack';
+    }
     private rebuildIndex(alive: readonly UnitState[]): void {
         this.index[0].clear(); this.index[1].clear(); this.byId.clear();
         for (const unit of alive) { this.index[unit.team].add(unit); this.byId.set(unit.id, unit); }
@@ -254,7 +258,9 @@ export class CombatModel {
 
     private chooseTarget(unit: UnitState, alive: readonly UnitState[]): UnitState | undefined {
         if (unit.hero === 'cike') return this.chooseCikeTarget(unit, alive);
-        const current = this.byId.get(unit.targetId ?? -1), range = this.stats(unit).range;
+        const storedCurrent = this.byId.get(unit.targetId ?? -1);
+        const current = storedCurrent && this.canBeAttacked(storedCurrent) ? storedCurrent : undefined;
+        const range = this.stats(unit).range;
         if (current && current.hp > 0 && current.team !== unit.team) {
             if (distance(unit, current) <= range) {
                 if (rangedAttack(unit.hero) || attackAligned(unit, current)) return current;
@@ -266,6 +272,7 @@ export class CombatModel {
                         unit.x + range, unit.y + range, this.sideCandidates);
                     let lateral: UnitState | undefined, best = Infinity;
                     for (const enemy of this.sideCandidates) {
+                        if (!this.canBeAttacked(enemy)) continue;
                         const d = distance(unit, enemy);
                         if (d <= range && attackAligned(unit, enemy, APPROACH_SLOPE) &&
                             (d < best || (d === best && enemy.id < lateral!.id))) { lateral = enemy; best = d; }
@@ -276,7 +283,7 @@ export class CombatModel {
             }
             if (alive.length > 128 && (this.nextTargetCheck.get(unit.id) ?? 0) > this.elapsed) return current;
         }
-        const nearest = this.index[unit.team === 0 ? 1 : 0].nearest(unit, unitId);
+        const nearest = this.index[unit.team === 0 ? 1 : 0].nearest(unit, unitId, enemy => this.canBeAttacked(enemy));
         const best = nearest ? distance(unit, nearest) : Infinity;
         this.nextTargetCheck.set(unit.id, this.elapsed + .2 + unit.id % 5 * .01);
         if (!current || !nearest || current === nearest) return nearest;
@@ -400,9 +407,11 @@ export class CombatModel {
             for (const unit of attackers) {
                 const stats = this.stats(unit);
                 if (stats.attackTier !== 2) continue;
-                const inRange = enemies.some(enemy => distance(unit, enemy) <= stats.range + 1e-6);
+                const inRange = enemies.some(enemy =>
+                    this.canBeAttacked(enemy) && distance(unit, enemy) <= stats.range + 1e-6);
                 let target: UnitState | undefined, minLoad = Infinity, bestDistance = Infinity;
                 for (const enemy of enemies) {
+                    if (!this.canBeAttacked(enemy)) continue;
                     const d = distance(unit, enemy);
                     if (inRange && d > stats.range + 1e-6) continue;
                     const load = loads.get(enemy.id) ?? 0;
@@ -520,6 +529,7 @@ export class CombatModel {
         for (const unit of alive) this.index[unit.team].add(unit);
         const nearby = this.nearby;
         const addDamage = (target: UnitState, amount: number, radius: number, maxTargets = Infinity): void => {
+            if (!this.canBeAttacked(target)) return;
             damage.set(target.id, (damage.get(target.id) ?? 0) + amount);
             if (radius <= 0 || maxTargets <= 1) return;
             this.index[target.team].rect(target.x - radius, target.y - radius, target.x + radius, target.y + radius, nearby);
@@ -527,6 +537,7 @@ export class CombatModel {
             let hits = 1;
             for (const victim of nearby) {
                 if (victim.id === target.id || distance(victim, target) > radius) continue;
+                if (!this.canBeAttacked(victim)) continue;
                 if (hits >= maxTargets) break;
                 damage.set(victim.id, (damage.get(victim.id) ?? 0) + amount);
                 hits++;
@@ -557,7 +568,11 @@ export class CombatModel {
                     this.index[projectile.team === 0 ? 1 : 0].rect(impact.x - radius, impact.y - radius,
                         impact.x + radius, impact.y + radius, candidates);
                     hits.length = 0;
-                    for (const enemy of candidates) if (enemy.hp > 0 && distance(enemy, projectile) <= radius) hits.push(enemy);
+                    for (const enemy of candidates) {
+                        if (enemy.hp > 0 && this.canBeAttacked(enemy) && distance(enemy, projectile) <= radius) {
+                            hits.push(enemy);
+                        }
+                    }
                     hits.sort((a, b) => distance(a, projectile) - distance(b, projectile) || a.id - b.id);
                     const primary = hits[0];
                     if (primary) addDamage(primary, projectile.damage, radius, projectile.maxTargets);
@@ -570,6 +585,7 @@ export class CombatModel {
                 this.index[projectile.team === 0 ? 1 : 0].rect(Math.min(projectile.x, next.x) - margin, Math.min(projectile.y, next.y) - margin,
                     Math.max(projectile.x, next.x) + margin, Math.max(projectile.y, next.y) + margin, candidates);
                 for (const enemy of candidates) {
+                    if (!this.canBeAttacked(enemy)) continue;
                     const before = previous.get(enemy.id)!;
                     // Relative motion sweeps against a stationary circle, including moving targets.
                     const t = sweepCircle({ x: projectile.x - before.x, y: projectile.y - before.y },
@@ -596,6 +612,7 @@ export class CombatModel {
             }
             const attacker = this.byId.get(attack.event.attackerId), target = this.byId.get(attack.event.targetId);
             if (!attacker || attacker.hp <= 0 || !target || target.hp <= 0) continue;
+            if (!this.canBeAttacked(target)) continue;
             const event = { ...attack.event, from: { x: attacker.x, y: attacker.y }, to: { x: target.x, y: target.y } };
             // Projectiles aim at any bearing within range; only melee swings need a horizontal cone.
             if (attack.projectileSpeed > 0 ? distance(attacker, target) > this.stats(attacker).range + 1e-6
@@ -658,7 +675,7 @@ export class CombatModel {
             const enemies = this.teamUnits[mine.team === 0 ? 1 : 0];
             let primary: UnitState | undefined, primaryDistance = Infinity;
             for (const enemy of enemies) {
-                if (enemy.hp <= 0) continue;
+                if (enemy.hp <= 0 || !this.canBeAttacked(enemy)) continue;
                 const range = distance(enemy, mine);
                 if (range > radius + 1e-6) continue;
                 if (range < primaryDistance - 1e-9 ||
@@ -671,7 +688,7 @@ export class CombatModel {
                 attackerId: mine.id, targetId: primary?.id ?? 0, hero: 'dilei',
                 duration: .3667, attackDuration: .3667 });
             for (const enemy of enemies) {
-                if (enemy.hp <= 0 || distance(enemy, mine) > radius + 1e-6) continue;
+                if (enemy.hp <= 0 || !this.canBeAttacked(enemy) || distance(enemy, mine) > radius + 1e-6) continue;
                 enemy.hp = Math.max(0, enemy.hp - amount);
                 if (enemy.hero === 'dilei' && enemy.hp <= 0 && !this.detonatedMines.has(enemy.id)) {
                     if (!this.mineBlinkUntil.has(enemy.id)) {

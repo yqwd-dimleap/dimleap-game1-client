@@ -91,6 +91,9 @@ export const BATTLE_MAPS: readonly BattleMapDefinition[] = [
     { id: 'map_5_3', name: '地图5-3', bundle: BUNDLES.map, path: 'prefabs/map_5_3' },
     { id: 'map_5_4', name: '地图5-4', bundle: BUNDLES.map, path: 'prefabs/map_5_4' },
     { id: 'map_5_5', name: '地图5-5', bundle: BUNDLES.map, path: 'prefabs/map_5_5' },
+    { id: 'challenge_map_1', name: '巅峰地图一', bundle: BUNDLES.map, path: 'prefabs/challenge_map_1' },
+    { id: 'challenge_map_2', name: '巅峰地图二', bundle: BUNDLES.map, path: 'prefabs/challenge_map_2' },
+    { id: 'challenge_map_3', name: '巅峰地图三', bundle: BUNDLES.map, path: 'prefabs/challenge_map_3' },
 ];
 export function selectBattleMap(seed: number): BattleMapDefinition {
     const value = Number.isFinite(seed) ? Math.abs(Math.trunc(seed)) : 0;

@@ -27,7 +27,7 @@ export class CombatSpatial<T extends Point> {
                 if (bucket) for (const item of bucket) output.push(item);
             }
     }
-    nearest(point: Point, id: (item: T) => number): T | undefined {
+    nearest(point: Point, id: (item: T) => number, accept?: (item: T) => boolean): T | undefined {
         if (!this.cells.size) return undefined;
         const cx = Math.floor(point.x / this.cellSize), cy = Math.floor(point.y / this.cellSize);
         const limit = Math.max(Math.abs(cx - this.minX), Math.abs(cx - this.maxX), Math.abs(cy - this.minY), Math.abs(cy - this.maxY));
@@ -38,6 +38,7 @@ export class CombatSpatial<T extends Point> {
                 const bucket = this.cells.get(x * 65536 + y);
                 if (!bucket) continue;
                 for (const item of bucket) {
+                    if (accept && !accept(item)) continue;
                     const d = (item.x - point.x) ** 2 + (item.y - point.y) ** 2;
                     if (d < bestDistance || (d === bestDistance && id(item) < id(best!))) { best = item; bestDistance = d; }
                 }

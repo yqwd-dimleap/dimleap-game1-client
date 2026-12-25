@@ -238,9 +238,11 @@ export class HeroCardView extends Component {
         this.node.on(NodeEventType.TOUCH_END, this.onTouchEnd, this);
         this.node.on(NodeEventType.TOUCH_CANCEL, this.onTouchCancel, this);
     }
-    render(hero: HeroDefinition, entry: HeroProgress, icon: SpriteFrame | null, art?: HeroCardArt, unlocked?: boolean): void {
+    render(hero: HeroDefinition, entry: HeroProgress, icon: SpriteFrame | null, art?: HeroCardArt,
+        unlocked?: boolean, onField = false): void {
         const state = heroCardState(hero.id, entry, unlocked);
         const showHero = state.unlocked && !!art;
+        this.ui.path('up_flag').active = onField;
         if (art) {
             this.ui.at('hero_frame', Sprite).spriteFrame = art.frames[state.frame];
             this.ui.at('hero/lv_bg', Sprite).spriteFrame = art.levels[state.tier - 1];

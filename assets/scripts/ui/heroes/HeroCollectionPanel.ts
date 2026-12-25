@@ -389,12 +389,13 @@ export class HeroCollectionPanel {
             progress.heroes[b].level - progress.heroes[a].level ||
             HERO_TABLE_IDS[a] - HERO_TABLE_IDS[b]);
         const positions = new Map(sortedIds.map((id, index) => [id, index]));
+        const onField = new Set(progress.lineup.filter((id): id is HeroId => !!id));
         DEPLOYABLE_HERO_IDS.forEach((id, i) => {
             const position = positions.get(id)!;
             this.cards[i].node.setPosition(-270 + position % 4 * 180, -128 - Math.floor(position / 4) * 240);
             this.cards[i].node.setSiblingIndex(position);
             this.cards[i].render(heroStats(id, progress.heroes[id].level), progress.heroes[id],
-                this.assets.icons[i] ?? null, this.assets.cardArt);
+                this.assets.icons[i] ?? null, this.assets.cardArt, undefined, onField.has(id));
         });
         progress.lineup.forEach((id, i) => {
             const slot = this.slots[i];
@@ -415,7 +416,8 @@ export class HeroCollectionPanel {
         const icon = this.assets.icons[DEPLOYABLE_HERO_IDS.indexOf(id)] ?? null;
         this.selection?.render(progress.lineup.includes(id),
             progress.lineup.some((value, index) => value === null && this.store.isLineupSlotUnlocked(index)));
-        this.preview?.render(heroStats(id, progress.heroes[id].level), progress.heroes[id], icon, this.assets.cardArt);
+        this.preview?.render(heroStats(id, progress.heroes[id].level), progress.heroes[id], icon,
+            this.assets.cardArt, undefined, onField.has(id));
         this.detail?.render(heroStats(id, progress.heroes[id].level), progress.heroes[id], progress.coins, this.message);
     }
 
