@@ -28,7 +28,7 @@ export interface RemoteVersionManifest {
 
 export interface RemoteVersionSnapshot {
     readonly activeVersion: string;
-    readonly source: 'remote' | 'cache' | 'config';
+    readonly source: 'remote' | 'cache' | 'unresolved';
     readonly fetchedAt: number;
     readonly manifest: Readonly<RemoteVersionManifest> | null;
 }
@@ -190,7 +190,8 @@ export function remoteBundleUrl(baseUrl: string, bundleName: string, version: st
 
 /**
  * Resolves one platform's remote content family at cold start.
- * A remote manifest wins over the package fallback; a last valid cache bridges offline starts.
+ * The CDN manifest is the only source of remote bundle versions; a last compatible cache bridges offline starts.
+ * The package app version is used solely to validate the manifest's package compatibility range.
  */
 export class RemoteVersionManager {
     private pending?: Promise<RemoteVersionSnapshot>;
@@ -200,13 +201,12 @@ export class RemoteVersionManager {
 
     constructor(
         private readonly baseUrl: string,
-        private readonly defaultVersion: string,
+        private readonly appVersion: string,
         private readonly platform: Platform,
         private readonly storage: RemoteVersionStorage,
         private readonly enabled: boolean,
     ) {
-        const activeVersion = normalizeRemoteVersion(defaultVersion);
-        this.snapshot = Object.freeze({ activeVersion, source: 'config', fetchedAt: 0, manifest: null });
+        this.snapshot = Object.freeze({ activeVersion: '', source: 'unresolved', fetchedAt: 0, manifest: null });
     }
 
     initialize(): Promise<RemoteVersionSnapshot> {
@@ -234,7 +234,9 @@ export class RemoteVersionManager {
         const current = this.snapshot.manifest?.current;
         // A generated manifest mirrors current in every bundle entry. A different value is a real pin,
         // while matching entries must still follow rollback/next selection.
-        return explicit && explicit !== current ? normalizeRemoteVersion(explicit) : this.snapshot.activeVersion;
+        if (explicit && explicit !== current) return normalizeRemoteVersion(explicit);
+        if (!this.snapshot.activeVersion) throw new Error('远程资源版本尚未解析');
+        return this.snapshot.activeVersion;
     }
 
     recoveryVersionsForBundle(bundleName: string): string[] {
@@ -243,7 +245,6 @@ export class RemoteVersionManager {
             this.snapshot.activeVersion,
             this.snapshot.manifest?.fallback,
             this.snapshot.manifest?.previous,
-            this.defaultVersion,
         ];
         return Array.from(new Set(versions.filter((value): value is string => !!value)
             .map(value => normalizeRemoteVersion(value))));
@@ -263,58 +264,71 @@ export class RemoteVersionManager {
 
     private async fetchManifest(): Promise<RemoteVersionSnapshot> {
         const parsedCache = readCache(this.storage);
-        const cached = parsedCache && remoteManifestSupportsPackage(parsedCache.manifest, this.defaultVersion)
+        const cached = parsedCache && remoteManifestSupportsPackage(parsedCache.manifest, this.appVersion)
             ? parsedCache : null;
+        const cacheSnapshot: RemoteVersionSnapshot | null = cached ? Object.freeze({
+            activeVersion: cached.activeVersion,
+            source: 'cache',
+            fetchedAt: cached.fetchedAt,
+            manifest: Object.freeze(cached.manifest),
+        }) : null;
         const url = `${this.baseUrl.replace(/\/+$/, '')}/config/remote_version.json`;
         let lastError: unknown;
         for (let attempt = 0; attempt < RETRY_DELAYS_MS.length; attempt++) {
             const delay = RETRY_DELAYS_MS[attempt];
             if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+            let data: unknown;
             try {
-                const data = await this.platform.request<unknown>(withCacheBuster(url), {
+                data = await this.platform.request<unknown>(withCacheBuster(url), {
                     method: 'GET',
                     headers: { 'cache-control': 'no-cache', pragma: 'no-cache' },
                     timeoutMs: MANIFEST_TIMEOUT_MS,
                 });
-                const manifest = parseRemoteVersionManifest(data);
-                if (!remoteManifestSupportsPackage(manifest, this.defaultVersion)) {
-                    const fallback = normalizeRemoteVersion(this.defaultVersion);
-                    console.warn(
-                        `[RemoteVersion] remote ${manifest.current} requires package ` +
-                        `${manifest.min_package_version || '-'}..${manifest.max_package_version || '-'}; ` +
-                        `package ${fallback} keeps its own remote family`,
-                    );
-                    return Object.freeze({ activeVersion: fallback, source: 'config', fetchedAt: 0, manifest: null });
-                }
-                const activeVersion = selectRemoteVersion(manifest, this.storage);
-                const fetchedAt = Date.now();
-                writeCache(this.storage, { cacheVersion: 1, activeVersion, fetchedAt, manifest });
-                const bundleVersions = Object.entries(manifest.bundles || {})
-                    .map(([name, version]) => `${name}=${version}`).join(', ') || `default=${activeVersion}`;
-                console.info(
-                    `[RemoteVersion] CDN ${url} | current=${manifest.current} | active=${activeVersion}` +
-                    ` | fallback=${manifest.fallback || '-'} | bundles=[${bundleVersions}]`,
-                );
-                return Object.freeze({ activeVersion, source: 'remote', fetchedAt, manifest: Object.freeze(manifest) });
             } catch (error) {
                 lastError = error;
                 console.warn(`[RemoteVersion] manifest attempt ${attempt + 1}/${RETRY_DELAYS_MS.length} failed`, error);
+                continue;
             }
-        }
-        if (cached) {
-            console.warn(
-                `[RemoteVersion] CDN ${url} unavailable; cached current=${cached.manifest.current}` +
-                ` | active=${cached.activeVersion}`, lastError,
+            let manifest: RemoteVersionManifest;
+            try {
+                manifest = parseRemoteVersionManifest(data);
+            } catch (error) {
+                lastError = error;
+                console.warn(`[RemoteVersion] manifest attempt ${attempt + 1}/${RETRY_DELAYS_MS.length} failed`, error);
+                continue;
+            }
+            if (!remoteManifestSupportsPackage(manifest, this.appVersion)) {
+                const range = `${manifest.min_package_version || '-'}..${manifest.max_package_version || '-'}`;
+                console.warn(
+                    `[RemoteVersion] CDN ${url} | current=${manifest.current} requires package ${range}; ` +
+                    `package ${this.appVersion} is incompatible` +
+                    (cached ? `; using cached active=${cached.activeVersion}` : ''),
+                );
+                if (cacheSnapshot) return cacheSnapshot;
+                throw new Error(
+                    `远程资源版本 ${manifest.current} 不支持当前主包 ${this.appVersion}（要求 ${range}）`,
+                );
+            }
+            const activeVersion = selectRemoteVersion(manifest, this.storage);
+            const fetchedAt = Date.now();
+            writeCache(this.storage, { cacheVersion: 1, activeVersion, fetchedAt, manifest });
+            const bundleVersions = Object.entries(manifest.bundles || {})
+                .map(([name, version]) => `${name}=${version}`).join(', ') || `default=${activeVersion}`;
+            console.info(
+                `[RemoteVersion] CDN ${url} | current=${manifest.current} | active=${activeVersion}` +
+                ` | package=${this.appVersion} | fallback=${manifest.fallback || '-'} | bundles=[${bundleVersions}]`,
             );
-            return Object.freeze({
-                activeVersion: cached.activeVersion,
-                source: 'cache',
-                fetchedAt: cached.fetchedAt,
-                manifest: Object.freeze(cached.manifest),
-            });
+            return Object.freeze({ activeVersion, source: 'remote', fetchedAt, manifest: Object.freeze(manifest) });
         }
-        const fallback = normalizeRemoteVersion(this.defaultVersion);
-        console.warn(`[RemoteVersion] CDN ${url} unavailable; package fallback=${fallback}`, lastError);
-        return Object.freeze({ activeVersion: fallback, source: 'config', fetchedAt: 0, manifest: null });
+        if (cacheSnapshot) {
+            console.warn(
+                `[RemoteVersion] CDN ${url} unavailable; cached current=${cacheSnapshot.manifest?.current}` +
+                ` | active=${cacheSnapshot.activeVersion}`, lastError,
+            );
+            return cacheSnapshot;
+        }
+        console.warn(`[RemoteVersion] CDN ${url} unavailable and no compatible cache exists`, lastError);
+        const reason = lastError instanceof Error ? lastError.message : String(lastError);
+        throw new Error(`无法获取远程资源版本清单 ${url}：${reason}`);
     }
 }

@@ -15,8 +15,15 @@ export interface SetupAudioPort {
 @_decorator.ccclass('SetUpView')
 export class SetUpView extends UIBase {
     private revision = 0;
-    initialize(close: () => void, avatar: () => void, nickname: () => void, audio: SetupAudioPort): void {
+    initialize(
+        close: () => void,
+        avatar: () => void,
+        nickname: () => void,
+        audio: SetupAudioPort,
+        appVersion: string,
+    ): void {
         this.bindUI();
+        this.ui.at('bg/version_value', Label).string = appVersion;
         this.click('bg/btn_close', close);
         this.click('bg/btn_avatar_frame', avatar);
         this.click('bg/btn_modify', nickname);

@@ -17,6 +17,7 @@ function usage() {
         '  node scripts/remote-release.cjs verify [--out <dir>]',
         '',
         'stage never overwrites an existing remote_v<version> directory.',
+        '--min-package defaults to appVersion in assets/resources/config/app.json.',
         'When --min-package includes older releases, stage keeps their MD5 bundle config names as aliases to the new metadata.',
         'activate/rollback only rewrite config/remote_version.json; uploaded bundles are immutable.',
     ].join('\n'));
@@ -78,6 +79,15 @@ function resolvePath(value, fallback) {
 
 function manifestPath(output) {
     return path.join(output, 'config', 'remote_version.json');
+}
+
+function readAppVersion() {
+    const file = path.join(projectRoot, 'assets', 'resources', 'config', 'app.json');
+    if (!fs.existsSync(file)) throw new Error(`app config not found: ${file}`);
+    let config;
+    try { config = JSON.parse(fs.readFileSync(file, 'utf8')); }
+    catch (error) { throw new Error(`invalid app config ${file}: ${error.message}`); }
+    return version(config.appVersion, 'appVersion');
 }
 
 function readManifest(output) {
@@ -200,6 +210,7 @@ function addCompatibilityConfigAliases(
 
 function stage(command, options) {
     const selectedVersion = version(command, 'version');
+    const appVersion = readAppVersion();
     const source = resolvePath(options.source, 'build/wechatgame/remote');
     const output = resolvePath(options.out, defaultOutput);
     if (!fs.existsSync(source) || !fs.statSync(source).isDirectory())
@@ -224,7 +235,7 @@ function stage(command, options) {
     const fallback = options.fallback ? version(options.fallback, 'fallback')
         : previous || existing?.fallback || selectedVersion;
     const minPackageVersion = options['min-package']
-        ? version(options['min-package'], 'min-package') : selectedVersion;
+        ? version(options['min-package'], 'min-package') : appVersion;
     const maxPackageVersion = options['max-package']
         ? version(options['max-package'], 'max-package')
         : existing?.max_package_version ? version(existing.max_package_version, 'max-package') : undefined;
@@ -273,6 +284,7 @@ function stage(command, options) {
     writeJson(manifestPath(output), manifest);
     console.log(`[remote] staged ${selectedVersion}: ${bundles.length} bundles, ${release.files} files, ${release.bytes} bytes`);
     console.log(`[remote] digest ${release.sha256}`);
+    console.log(`[remote] package compatibility ${minPackageVersion}..${maxPackageVersion || '-'} (appVersion=${appVersion})`);
     if (configAliases.length) {
         console.log(`[remote] compatibility config aliases: ${configAliases.map(({ bundle, file }) => `${bundle}/${file}`).join(', ')}`);
     }

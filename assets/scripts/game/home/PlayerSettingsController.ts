@@ -64,7 +64,7 @@ export class PlayerSettingsController {
                         settings: this.app.player,
                         setMusic: enabled => { this.app.setMusicEnabled(enabled); },
                         setEffects: enabled => { this.app.setEffectsEnabled(enabled); },
-                    });
+                    }, this.app.config.appVersion);
                 void view.renderPlayer(profile, entry.scope).catch(error => { if (!entry.closed) this.report(`头像加载失败：${String(error)}`); });
             } else if (page === 'AvatarSetUpView') {
                 const view = node.getComponent(AvatarSetUpView);

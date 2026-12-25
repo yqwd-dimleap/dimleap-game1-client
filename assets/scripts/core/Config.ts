@@ -15,8 +15,8 @@ export interface AppConfig {
     /** Loopback API used only by editor Game View and browser preview; empty disables the override. */
     devApiBaseUrl?: string;
     remoteBaseUrl: { web: string; wx: string; tt: string };
-    /** Package-owned fallback when the remote version manifest and its local cache are unavailable. */
-    remoteVersion: string;
+    /** Package review version; only checked against the remote manifest's package compatibility range. */
+    appVersion: string;
     /** Douyin rewarded-video placement used to unlock the daily free wheel draw. */
     douyinRewardedAdUnitId?: string;
     /** Gravity Engine options; startup remains Douyin-only even if this object exists. */
@@ -30,10 +30,10 @@ export interface AppConfig {
 export function parseConfig(value: unknown): AppConfig {
     const c = value as AppConfig;
     if (!c || typeof c.version !== 'string' || typeof c.minimumClientVersion !== 'string' || typeof c.apiBaseUrl !== 'string' ||
-        !c.remoteBaseUrl || typeof c.remoteVersion !== 'string')
+        !c.remoteBaseUrl || typeof c.appVersion !== 'string')
         throw new Error('Invalid bootstrap configuration');
-    if (!/^v?[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(c.remoteVersion))
-        throw new Error(`Invalid remote version: ${c.remoteVersion}`);
+    if (!/^v?[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(c.appVersion))
+        throw new Error(`Invalid app version: ${c.appVersion}`);
     if (c.douyinRewardedAdUnitId !== undefined &&
         (typeof c.douyinRewardedAdUnitId !== 'string' || c.douyinRewardedAdUnitId.length > 128))
         throw new Error('Invalid Douyin rewarded ad unit id');

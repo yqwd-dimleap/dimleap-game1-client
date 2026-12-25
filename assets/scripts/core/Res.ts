@@ -37,7 +37,7 @@ export class Res {
     constructor(private config: AppConfig, private platform: Platform, storage: RemoteVersionStorage) {
         this.versions = new RemoteVersionManager(
             config.remoteBaseUrl[platform.kind],
-            config.remoteVersion,
+            config.appVersion,
             platform,
             storage,
             !(PREVIEW || EDITOR),
