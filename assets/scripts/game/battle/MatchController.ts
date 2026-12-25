@@ -51,7 +51,7 @@ import { loadPlayerAvatars } from '../../ui/common/PlayerUIAssets';
 import { StartupTrace } from '../../core/StartupTrace';
 import { BattleTuningStore, currentTuning } from '../../model/battle/BattleTuning';
 import { DeploymentBudget } from '../../model/battle/DeploymentBudget';
-import { STARTER_LINEUP } from '../../model/hero/HeroProgress';
+import { STARTER_LINEUP, deploymentTroopCount } from '../../model/hero/HeroProgress';
 import { BattleHandPanel, type DraftRewardKind } from './presentation/BattleHandPanel';
 import { redHeroRevealCount } from './presentation/HeroDeckView';
 import type { BattleCardFrames } from './presentation/BattleCardView';
@@ -72,6 +72,9 @@ const { ccclass } = _decorator;
 interface Effect extends AttackEvent { life: number }
 const MATCH_FADE_SECONDS = .18;
 const PLAYER_ACTION_POINT_ROUND_STEP = 2;
+const UNIT_PREWARM_BUDGET_MS = 4;
+const UNIT_PREWARM_X = -10000;
+const UNIT_PREWARM_Y = -10000;
 type TutorialStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 @ccclass('MatchController')
@@ -132,7 +135,7 @@ export class MatchController extends Component {
     private redDeckCameraBaseHeight = 1;
 
     private views = new Map<number, UnitView>();
-    private unitViewPool: UnitView[] = [];
+    private unitViewPools = new Map<HeroId, UnitView[]>();
     private depthScratch: UnitView[] = [];
     private depthSortElapsed = 0;
     private static readonly DEPTH_SORT_INTERVAL = 1 / 15;
@@ -634,7 +637,9 @@ export class MatchController extends Component {
         for (const view of this.views.values()) {
             if (!isValid(view.node, true)) continue;
             view.node.active = false;
-            this.unitViewPool.push(view);
+            let pool = this.unitViewPools.get(view.heroId);
+            if (!pool) { pool = []; this.unitViewPools.set(view.heroId, pool); }
+            pool.push(view);
         }
         this.arrows?.clear();
         this.deploymentFx?.clear();
@@ -1073,6 +1078,7 @@ export class MatchController extends Component {
         this.camera?.update(dt);
         this.syncRedHeroDeckCamera();
         const deploying = this.deploymentFlow.update(dt);
+        if (this.session.phase === 'transition') this.prewarmCombatViews();
         const deploymentHighlights = deploying && this.session.phase !== 'combat' &&
             this.session.phase !== 'finishing';
         if (deploymentHighlights) this.mapView?.updateHighlights(this.session.tokens, dt);
@@ -1136,16 +1142,9 @@ export class MatchController extends Component {
         this.combatRunner.reset(this.model.configuration.rules);
         for (const token of tokens) token.beginCombat();
         for (const unit of this.model.units) {
-            let view = this.unitViewPool.pop();
-            if (!view || !isValid(view.node, true)) {
-                const node = instantiate(this.unitPrefab);
-                this.setWorldLayer(node);
-                this.unitRoot.addChild(node);
-                view = node.getComponent(UnitView)!;
-            } else {
-                view.node.active = true;
-            }
-            view.configure(unit, this.troopAssets);
+            const view = this.takeUnitView(unit.hero);
+            view.node.active = true;
+            view.configure(unit, this.troopAssets, true, true, true);
             this.views.set(unit.id, view);
         }
         this.depthSortElapsed = 0;
@@ -1155,6 +1154,68 @@ export class MatchController extends Component {
         this.label('status', '自动战斗 · 落点决定站位，增益提升兵数与属性');
         this.label('guide', '近战接敌 / 弓兵抛射');
         this.refreshHud();
+    }
+
+    private takeUnitView(hero: HeroId): UnitView {
+        const pool = this.unitViewPools.get(hero);
+        while (pool?.length) {
+            const view = pool.pop()!;
+            if (isValid(view.node, true)) return view;
+        }
+        return this.createUnitView();
+    }
+
+    private createUnitView(): UnitView {
+        const node = instantiate(this.unitPrefab);
+        this.setWorldLayer(node);
+        this.unitRoot.addChild(node);
+        return node.getComponent(UnitView)!;
+    }
+
+    private prewarmCombatViews(): void {
+        const deadline = Date.now() + UNIT_PREWARM_BUDGET_MS;
+        for (const [hero, required] of this.combatTroopDemand()) {
+            let have = this.pooledUnitCount(hero);
+            while (have < required) {
+                this.prewarmUnitView(hero);
+                have++;
+                if (Date.now() >= deadline) return;
+            }
+        }
+    }
+
+    private combatTroopDemand(): Map<HeroId, number> {
+        const demand = new Map<HeroId, number>();
+        const config = createBattleConfig(this.session.zones);
+        for (const token of this.session.tokens) {
+            if (!token.launched || !token.enteredArena || !isValid(token, true) || !isValid(token.node, true)) continue;
+            const snapshot = token.snapshot();
+            const count = deploymentTroopCount(snapshot, config.zones, config.rules.tokenRadius, config.rules.zoneContactDepth);
+            demand.set(snapshot.hero, (demand.get(snapshot.hero) ?? 0) + count);
+        }
+        return demand;
+    }
+
+    private pooledUnitCount(hero: HeroId): number {
+        const pool = this.unitViewPools.get(hero);
+        if (!pool) return 0;
+        for (let index = pool.length - 1; index >= 0; index--) {
+            if (!isValid(pool[index].node, true)) pool.splice(index, 1);
+        }
+        return pool.length;
+    }
+
+    private prewarmUnitView(hero: HeroId): void {
+        const view = this.createUnitView();
+        const action = hero === 'jiantalou' || hero === 'dilei' || hero === 'cike' ? 'idle' : 'walk';
+        view.configure({
+            id: 0, team: 0, hero, level: 1, hp: 1, maxHp: 1, cooldown: 0,
+            x: UNIT_PREWARM_X, y: UNIT_PREWARM_Y, action, facingX: 1,
+        }, this.troopAssets, true, true, true);
+        view.node.active = false;
+        let pool = this.unitViewPools.get(hero);
+        if (!pool) { pool = []; this.unitViewPools.set(hero, pool); }
+        pool.push(view);
     }
 
     private refreshCombatHud(): void {

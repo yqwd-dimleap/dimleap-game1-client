@@ -171,6 +171,7 @@ export class TroopSpineView extends Component {
             this.node.addChild(node); node.addComponent(UITransform);
             this.attackFx = node.addComponent(sp.Skeleton); this.attackFx.enableBatch = true;
             this.assets.attachBatch(this.attackFx);
+            this.attackFx.setAnimationCacheMode(sp.Skeleton.AnimationCacheMode.SHARED_CACHE);
         }
         const fx = this.attackFx; fx.node.active = true;
         if (fx.skeletonData !== data) fx.skeletonData = data;

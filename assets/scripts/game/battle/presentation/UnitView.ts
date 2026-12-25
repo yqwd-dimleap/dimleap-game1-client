@@ -2,7 +2,7 @@ import { _decorator, Component, Graphics, Color, Label, Node, ProgressBar, UIOpa
 import { TEAM_COLORS } from '../../../ui/theme/BattleTheme';
 import { UnitState } from '../../../model/battle/CombatModel';
 import { attackTiming, CIKE_TIMING, rangedAttack } from '../../../model/battle/CombatTiming';
-import { HEROES } from '../../../model/config/PrototypeConfig';
+import { HEROES, HeroId } from '../../../model/config/PrototypeConfig';
 import { heroStatsWithZoneBonus } from '../../../model/hero/HeroProgress';
 import { TroopAssets } from './TroopAssets';
 import { TroopSpineView } from './TroopSpineView';
@@ -24,10 +24,12 @@ export class UnitView extends Component {
     private attackSerial = -1;
     private visual!: TroopSpineView;
     private unitId = 0;
+    private configuredHero: HeroId = 'shield';
     private attackDuration?: number;
     private sample?: { x: number; time: number };
     private deathStarted?: number;
     private deathDuration = 0;
+    private deathFinished = false;
     private damageRoot?: Node;
     private damagePopups: DamagePopup[] = [];
     private damagePool: DamagePopup[] = [];
@@ -35,6 +37,7 @@ export class UnitView extends Component {
     private healthNode: Node | null = null;
     private healthBar: ProgressBar | null = null;
     private teamColor = new Color();
+    get heroId(): HeroId { return this.configuredHero; }
     static sortByDepth(views: Iterable<UnitView>, bulk = false, target: UnitView[] = []): void {
         // Unit roots are ground positions: draw higher Y first, then the foreground at lower Y.
         target.length = 0;
@@ -45,11 +48,13 @@ export class UnitView extends Component {
     }
     configure(unit: UnitState, assets: TroopAssets, cached = false, batch = true, privateDetails = true): void {
         this.unitId = unit.id;
+        this.configuredHero = unit.hero;
         const stats = heroStatsWithZoneBonus(unit.hero, unit.level ?? 1, unit.zoneBonus ?? 0);
         this.attackDuration = attackTiming(unit.hero, stats.attackTier, stats.attackRate, stats.attackWait).duration;
         this.lastHp = -1; this.attackSerial = -1; this.details = privateDetails;
         this.sample = undefined;
         this.deathStarted = undefined; this.deathDuration = 0;
+        this.deathFinished = false;
         this.clearDamagePopups();
         this.ring = this.node.getChildByName('TeamRing');
         this.healthNode = this.node.getChildByName('Health');
@@ -69,6 +74,7 @@ export class UnitView extends Component {
         this.sync(unit, 1, 0);
     }
     sync(unit: UnitState, speed = 1, elapsed = 0): void {
+        if (this.deathFinished) return;
         const previousHp = this.lastHp;
         const mineBlink = unit.hero === 'dilei' && (unit.mineBlinkRemaining ?? 0) > 0;
         if (unit.hp <= 0 && !mineBlink) {
@@ -81,6 +87,7 @@ export class UnitView extends Component {
                 if (this.healthNode) this.healthNode.active = false;
             }
             if (elapsed - this.deathStarted + 1e-8 >= this.deathDuration) {
+                this.deathFinished = true;
                 this.node.active = false;
                 return;
             }
